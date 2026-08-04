@@ -1,10 +1,13 @@
-# Android/Gradle outputs (the T11.1 repository has no build yet, but keep the
-# boundary safe when the native shell is added in a later task).
+# Android/Gradle outputs and local verification toolchains.
 .gradle/
 build/
 **/build/
 .idea/
 local.properties
+.android/
+.android-sdk/
+.tooling/
+captures/
 
 # Local operator configuration and credentials.
 .env

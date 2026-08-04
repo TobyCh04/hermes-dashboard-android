@@ -9,8 +9,8 @@ package com.hermes.dashboard.network
  *
  * The executable response and conflict contract remains in the sibling server
  * repository's tests/test_mobile_api_contract.py. Retrofit interfaces and DTOs
- * should be added alongside the native shell in T11.2/T11.3 rather than making
- * this constants file a second API implementation.
+ * live beside each Android feature rather than making this constants file a
+ * second API implementation.
  */
 object ApiContract {
     const val CONTRACT_REVISION = "t11.1"

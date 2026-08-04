@@ -2,7 +2,7 @@
 
 Native Android access client for the Hermes Dashboard control plane.
 
-This repository currently contains the frozen T11.1 scope and shared API route contract only. The Gradle/Compose application shell begins in T11.2; no UI, app binary, local database, or independent backend is introduced by this task.
+T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
 
 ## Repository boundary
 
@@ -18,7 +18,7 @@ This Android repository is an API client. It must never:
 
 Server-returned fields such as `repository`, `worktree`, plan `path`, and Syncthing folder `path` are opaque coordinator metadata. They are not Android-local paths and must not be passed to device filesystem APIs.
 
-A later Room cache may store age-labelled read snapshots for offline display. It remains disposable and non-authoritative, and unsafe mutations stay disabled while offline.
+Room currently stores only the user-entered dashboard origin. A later Room cache may store age-labelled read snapshots for offline display. It remains disposable and non-authoritative, and unsafe mutations stay disabled while offline.
 
 ## Access model
 
@@ -56,14 +56,33 @@ Worker registration/heartbeat/claim/lease, artifact submission, verification sub
 
 Human mutations must render `409` stale/lifecycle conflicts and refetch current state. Clarification answer, retry, and decision requests use a stable idempotency key; only the exact same request may be replayed with that key. Project-plan writes use the latest `_source_sha256` and must not overwrite a `409` source conflict.
 
-## Deliberate T11.1 non-goals
+## Native shell scope
 
-- No Gradle project, Compose UI, navigation, endpoint store, Room schema, notification service, or APK yet; those belong to T11.2 and later tasks.
-- No system telemetry, process list, model/provider overview, session browser, Hindsight Explorer, general Hermes settings, or remote shell.
-- No Android-specific backend endpoint without measured evidence that existing routes are unsuitable.
-- No change to worker/lease semantics or the desktop React/Vite application.
+- The launch destination is the endpoint settings screen.
+- A bare MagicDNS hostname is normalized to HTTPS; a complete protected HTTP or HTTPS origin can also be entered.
+- A valid origin is saved locally before `/api/projects` is checked. Transport and non-2xx failures remain saved and render as `Unavailable`, so the user can correct or retry them.
+- There is no authentication screen. Tailscale membership, Tailnet ACLs, and the coordinator firewall remain the access boundary.
+- Workspace, mission, task, Cron, and Syncthing screens are later tasks. There is still no system telemetry, process list, session browser, general Hermes settings, remote shell, or Android-specific backend.
 
-## Verification handoff
+## Build and test
+
+Use JDK 17 and an Android SDK with API 35 installed:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug lintDebug
+./gradlew connectedDebugAndroidTest
+```
+
+The instrumented suite verifies launch navigation and Room persistence. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
+
+```bash
+./gradlew connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.endpointOrigin=https://<coordinator-host>.<tailnet-name>.ts.net
+```
+
+The emulator or physical device must itself be able to resolve and route to that Tailnet origin. In normal use, install Tailscale on the Android device and join the permitted Tailnet before opening the app.
+
+## Server verification handoff
 
 From the laptop Tailnet peer, run this before and after restarting the canonical dashboard supervisor:
 
