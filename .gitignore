@@ -1,0 +1,19 @@
+# Android/Gradle outputs (the T11.1 repository has no build yet, but keep the
+# boundary safe when the native shell is added in a later task).
+.gradle/
+build/
+**/build/
+.idea/
+local.properties
+
+# Local operator configuration and credentials.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+
+# IDE and OS metadata.
+.DS_Store
+Thumbs.db
+*.iml
