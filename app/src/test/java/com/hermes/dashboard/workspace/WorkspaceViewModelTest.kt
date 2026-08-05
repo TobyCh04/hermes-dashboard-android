@@ -1,0 +1,290 @@
+package com.hermes.dashboard.workspace
+
+import com.hermes.dashboard.MainDispatcherRule
+import com.hermes.dashboard.settings.EndpointStore
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WorkspaceViewModelTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun initialSourcesRemainIndependentWhenWorkersAreUnavailable() = runTest {
+        val repository = FakeWorkspaceRepository().apply {
+            projectsResult = { ProjectsResponse(projects = listOf(project())) }
+            missionsResult = { listOf(mission()) }
+            tasksResult = { listOf(task(status = "review")) }
+            workersResult = { throw IOException("coordinator unreachable") }
+        }
+        val viewModel = createViewModel(repository)
+
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.projects is ReadState.Data)
+        assertTrue(state.missions is ReadState.Data)
+        assertTrue(state.tasks is ReadState.Data)
+        assertTrue(state.workers is ReadState.Error)
+        assertEquals(ReadIssueKind.OFFLINE, (state.workers as ReadState.Error).issue.kind)
+        assertTrue(state.hasPartialData)
+        assertTrue(state.workerUnavailable)
+        assertEquals(listOf("task_1"), state.approvalTasks.map { it.id })
+    }
+
+    @Test
+    fun failedRefreshKeepsLastProjectSnapshotAndMarksItStale() = runTest {
+        var now = 1_000L
+        val repository = FakeWorkspaceRepository().apply {
+            projectsResult = { ProjectsResponse(projects = listOf(project())) }
+        }
+        val viewModel = createViewModel(repository, nowMillis = { now })
+        advanceUntilIdle()
+
+        repository.projectsResult = { throw IOException("network down") }
+        now += WorkspaceViewModel.STALE_AFTER_MILLIS + 1
+        viewModel.refreshProjects()
+        advanceUntilIdle()
+
+        val projects = viewModel.uiState.value.projects as ReadState.Data
+        assertEquals("project_1", projects.value.projects.single().id)
+        assertEquals(ReadIssueKind.OFFLINE, projects.issue?.kind)
+        assertFalse(projects.refreshing)
+        assertTrue(projects.isStale(now))
+    }
+
+    @Test
+    fun syncthingFailureDoesNotBlankWorkspaceData() = runTest {
+        val repository = FakeWorkspaceRepository().apply {
+            projectsResult = { ProjectsResponse(projects = listOf(project())) }
+            syncthingResult = { throw IOException("Syncthing unavailable") }
+        }
+        val viewModel = createViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.loadSyncthing()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.syncthing is ReadState.Error)
+        val projects = viewModel.uiState.value.projects as ReadState.Data
+        assertEquals("project_1", projects.value.projects.single().id)
+    }
+
+    @Test
+    fun taskSelectionLoadsDetailAndFiltersGlobalActivityClientSide() = runTest {
+        val repository = FakeWorkspaceRepository().apply {
+            tasksResult = { listOf(task()) }
+            taskDetailResult = { id -> task(id = id, status = "review") }
+            activityResult = {
+                listOf(
+                    activity(id = "event_1", taskId = "task_1"),
+                    activity(id = "event_2", taskId = "other_task"),
+                )
+            }
+        }
+        val viewModel = createViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.loadTask("task_1")
+        advanceUntilIdle()
+
+        val detail = viewModel.uiState.value.taskDetails.getValue("task_1") as ReadState.Data
+        assertEquals("review", detail.value.status)
+        assertEquals(listOf("event_1"), viewModel.uiState.value.activityFor("task_1").map { it.id })
+        assertEquals(1, repository.activityCalls)
+    }
+
+    @Test
+    fun projectSelectionLoadsOverviewOnlyForLinkedMission() = runTest {
+        val repository = FakeWorkspaceRepository().apply {
+            projectOverviewResult = { missionId -> overview(missionId) }
+        }
+        val viewModel = createViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.loadProjectOverview("mis_1")
+        advanceUntilIdle()
+
+        val overview = viewModel.uiState.value.projectOverviews.getValue("mis_1") as ReadState.Data
+        assertEquals("mis_1", overview.value.missionId)
+        assertEquals(listOf("mis_1"), repository.overviewCalls)
+    }
+
+    @Test
+    fun missingEndpointLeavesEveryReadNotRequested() = runTest {
+        val endpointStore = FakeEndpointStore(null)
+        val repository = FakeWorkspaceRepository()
+        val createdOrigins = mutableListOf<String>()
+        val viewModel = WorkspaceViewModel(
+            endpointStore = endpointStore,
+            repositoryFactory = WorkspaceRepositoryFactory { origin ->
+                createdOrigins += origin
+                repository
+            },
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(EndpointReadiness.MISSING, viewModel.uiState.value.endpointReadiness)
+        assertTrue(viewModel.uiState.value.projects is ReadState.NotRequested)
+        assertTrue(createdOrigins.isEmpty())
+    }
+
+    @Test
+    fun endpointChangeCannotBeOverwrittenBySlowRefreshFromPreviousOrigin() = runTest {
+        val oldRepository = FakeWorkspaceRepository().apply {
+            projectsResult = {
+                ProjectsResponse(projects = listOf(project(id = "old", name = "Old endpoint")))
+            }
+        }
+        val newRepository = FakeWorkspaceRepository().apply {
+            projectsResult = {
+                ProjectsResponse(projects = listOf(project(id = "new", name = "New endpoint")))
+            }
+        }
+        val endpointStore = FakeEndpointStore("https://old.example.ts.net")
+        val viewModel = WorkspaceViewModel(
+            endpointStore = endpointStore,
+            repositoryFactory = WorkspaceRepositoryFactory { origin ->
+                if (origin.contains("old")) oldRepository else newRepository
+            },
+        )
+        advanceUntilIdle()
+
+        val releaseOldRefresh = CompletableDeferred<Unit>()
+        oldRepository.projectsResult = {
+            withContext(NonCancellable) { releaseOldRefresh.await() }
+            ProjectsResponse(projects = listOf(project(id = "late-old", name = "Late old data")))
+        }
+        viewModel.refreshProjects()
+        runCurrent()
+
+        endpointStore.save("https://new.example.ts.net")
+        runCurrent()
+        releaseOldRefresh.complete(Unit)
+        advanceUntilIdle()
+
+        val projects = viewModel.uiState.value.projects as ReadState.Data
+        assertEquals("new", projects.value.projects.single().id)
+        assertEquals("https://new.example.ts.net", viewModel.uiState.value.endpointOrigin)
+    }
+
+    @Test
+    fun taskFiltersCombineMissionAndStatusWithoutMutatingSourceData() {
+        val tasks = listOf(
+            task(id = "active", missionId = "mis_1", status = "in_progress"),
+            task(id = "review", missionId = "mis_1", status = "review"),
+            task(id = "done", missionId = "mis_2", status = "done"),
+        )
+        val filters = TaskFilterState(
+            missionId = "mis_1",
+            status = TaskStatusFilter.NEEDS_ATTENTION,
+        )
+
+        assertEquals(listOf("review"), tasks.filteredBy(filters).map { it.id })
+        assertEquals(3, tasks.size)
+    }
+
+    private fun createViewModel(
+        repository: FakeWorkspaceRepository,
+        nowMillis: () -> Long = { 1_000L },
+    ): WorkspaceViewModel = WorkspaceViewModel(
+        endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+        repositoryFactory = WorkspaceRepositoryFactory { repository },
+        nowMillis = nowMillis,
+    )
+
+    private fun project(
+        id: String = "project_1",
+        name: String = "Hermes Dashboard",
+    ) = ProjectSummary(
+        id = id,
+        name = name,
+        status = "in_progress",
+        progress = 62,
+        phase = "Android",
+        nextStep = "Build workspace reads",
+        missionId = "mis_1",
+    )
+
+    private fun mission() = Mission(id = "mis_1", title = "Workspace", status = "ready")
+
+    private fun task(
+        id: String = "task_1",
+        missionId: String = "mis_1",
+        status: String = "in_progress",
+    ) = WorkspaceTask(id = id, missionId = missionId, title = "Task $id", status = status)
+
+    private fun activity(id: String, taskId: String) = ActivityEvent(
+        id = id,
+        taskId = taskId,
+        eventType = "task updated",
+        message = "Updated",
+    )
+
+    private fun overview(missionId: String) = ProjectOverview(
+        missionId = missionId,
+        mission = Mission(id = missionId, title = "Workspace"),
+    )
+}
+
+private class FakeEndpointStore(initialOrigin: String?) : EndpointStore {
+    private val mutableEndpoint = MutableStateFlow(initialOrigin)
+    override val endpoint: Flow<String?> = mutableEndpoint
+
+    override suspend fun save(origin: String) {
+        mutableEndpoint.value = origin
+    }
+}
+
+private class FakeWorkspaceRepository : WorkspaceRepository {
+    var projectsResult: suspend () -> ProjectsResponse = { ProjectsResponse() }
+    var missionsResult: suspend () -> List<Mission> = { emptyList() }
+    var tasksResult: suspend () -> List<WorkspaceTask> = { emptyList() }
+    var workersResult: suspend () -> List<Worker> = { emptyList() }
+    var taskDetailResult: suspend (String) -> WorkspaceTask = { id ->
+        WorkspaceTask(id = id, title = "Task $id")
+    }
+    var activityResult: suspend () -> List<ActivityEvent> = { emptyList() }
+    var projectOverviewResult: suspend (String) -> ProjectOverview = { missionId ->
+        ProjectOverview(missionId = missionId)
+    }
+    var cronResult: suspend () -> CronResponse = { CronResponse() }
+    var syncthingResult: suspend () -> SyncthingSnapshot = { SyncthingSnapshot() }
+
+    var activityCalls = 0
+    val overviewCalls = mutableListOf<String>()
+
+    override suspend fun loadProjects(): ProjectsResponse = projectsResult()
+    override suspend fun loadMissions(): List<Mission> = missionsResult()
+    override suspend fun loadTasks(): List<WorkspaceTask> = tasksResult()
+    override suspend fun loadWorkers(): List<Worker> = workersResult()
+    override suspend fun loadTask(taskId: String): WorkspaceTask = taskDetailResult(taskId)
+
+    override suspend fun loadActivity(limit: Int): List<ActivityEvent> {
+        activityCalls += 1
+        return activityResult()
+    }
+
+    override suspend fun loadProjectOverview(missionId: String): ProjectOverview {
+        overviewCalls += missionId
+        return projectOverviewResult(missionId)
+    }
+
+    override suspend fun loadCron(): CronResponse = cronResult()
+    override suspend fun loadSyncthing(): SyncthingSnapshot = syncthingResult()
+}

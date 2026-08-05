@@ -7,10 +7,13 @@ import com.hermes.dashboard.settings.EndpointHealthChecker
 import com.hermes.dashboard.settings.EndpointStore
 import com.hermes.dashboard.settings.RetrofitEndpointHealthChecker
 import com.hermes.dashboard.settings.RoomEndpointStore
+import com.hermes.dashboard.workspace.RetrofitWorkspaceRepository
+import com.hermes.dashboard.workspace.WorkspaceRepositoryFactory
 
 interface AppContainer {
     val endpointStore: EndpointStore
     val endpointHealthChecker: EndpointHealthChecker
+    val workspaceRepositoryFactory: WorkspaceRepositoryFactory
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -22,4 +25,6 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val endpointStore: EndpointStore = RoomEndpointStore(database.endpointDao())
     override val endpointHealthChecker: EndpointHealthChecker = RetrofitEndpointHealthChecker()
+    override val workspaceRepositoryFactory: WorkspaceRepositoryFactory =
+        WorkspaceRepositoryFactory(::RetrofitWorkspaceRepository)
 }

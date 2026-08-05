@@ -1,0 +1,458 @@
+package com.hermes.dashboard.workspace
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private const val WORKSPACE_ROUTE = "workspace"
+private const val PROJECT_ROUTE = "workspace/project/{projectId}"
+private const val APPROVAL_ROUTE = "workspace/approvals"
+private const val TASK_ROUTE = "workspace/task/{taskId}"
+private const val CRON_ROUTE = "cron"
+private const val SYNCTHING_ROUTE = "syncthing"
+private const val WIDE_NAVIGATION_THRESHOLD_DP = 720
+
+data class WorkspaceActions(
+    val refreshWorkspace: () -> Unit = {},
+    val refreshProjects: () -> Unit = {},
+    val refreshMissions: () -> Unit = {},
+    val refreshTasks: () -> Unit = {},
+    val refreshWorkers: () -> Unit = {},
+    val loadProjectOverview: (String) -> Unit = {},
+    val refreshProjectOverview: (String) -> Unit = {},
+    val loadTask: (String) -> Unit = {},
+    val refreshTask: (String) -> Unit = {},
+    val loadCron: () -> Unit = {},
+    val refreshCron: () -> Unit = {},
+    val loadSyncthing: () -> Unit = {},
+    val refreshSyncthing: () -> Unit = {},
+    val openEndpointSettings: () -> Unit = {},
+)
+
+private enum class DashboardArea(
+    val route: String,
+    val label: String,
+    val shortLabel: String,
+) {
+    WORKSPACE(WORKSPACE_ROUTE, "Workspace", "W"),
+    CRON(CRON_ROUTE, "Cron", "C"),
+    SYNCTHING(SYNCTHING_ROUTE, "Syncthing", "S"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkspaceDashboard(
+    uiState: WorkspaceUiState,
+    modifier: Modifier = Modifier,
+    actions: WorkspaceActions = WorkspaceActions(),
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val route = backStackEntry?.destination?.route ?: WORKSPACE_ROUTE
+    val currentArea = if (route.startsWith(WORKSPACE_ROUTE)) {
+        DashboardArea.WORKSPACE
+    } else {
+        DashboardArea.entries.firstOrNull { it.route == route } ?: DashboardArea.WORKSPACE
+    }
+    val canNavigateBack = route != WORKSPACE_ROUTE && route.startsWith(WORKSPACE_ROUTE)
+    val title = when (route) {
+        PROJECT_ROUTE -> "Mission board"
+        APPROVAL_ROUTE -> "Approval inbox"
+        TASK_ROUTE -> "Task detail"
+        CRON_ROUTE -> "Cron"
+        SYNCTHING_ROUTE -> "Syncthing"
+        else -> "Workspace"
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= WIDE_NAVIGATION_THRESHOLD_DP.dp
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Read only",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        if (canNavigateBack) {
+                            TextButton(onClick = { navController.popBackStack() }) {
+                                Text("Back")
+                            }
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = actions.openEndpointSettings) {
+                            Text("Endpoint")
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (!useNavigationRail) {
+                    PrimaryNavigationBar(
+                        currentArea = currentArea,
+                        onAreaSelected = { area -> navigateToArea(navController, area) },
+                    )
+                }
+            },
+        ) { contentPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(contentPadding),
+            ) {
+                if (useNavigationRail) {
+                    PrimaryNavigationRail(
+                        currentArea = currentArea,
+                        onAreaSelected = { area -> navigateToArea(navController, area) },
+                    )
+                }
+                WorkspaceNavHost(
+                    navController = navController,
+                    uiState = uiState,
+                    actions = actions,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryNavigationBar(
+    currentArea: DashboardArea,
+    onAreaSelected: (DashboardArea) -> Unit,
+) {
+    NavigationBar(modifier = Modifier.testTag("primary_navigation_bar")) {
+        DashboardArea.entries.forEach { area ->
+            NavigationBarItem(
+                selected = currentArea == area,
+                onClick = { onAreaSelected(area) },
+                icon = { Text(area.shortLabel, fontWeight = FontWeight.Bold) },
+                label = { Text(area.label) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrimaryNavigationRail(
+    currentArea: DashboardArea,
+    onAreaSelected: (DashboardArea) -> Unit,
+) {
+    NavigationRail(
+        modifier = Modifier
+            .width(92.dp)
+            .fillMaxHeight()
+            .testTag("primary_navigation_rail"),
+    ) {
+        DashboardArea.entries.forEach { area ->
+            NavigationRailItem(
+                selected = currentArea == area,
+                onClick = { onAreaSelected(area) },
+                icon = { Text(area.shortLabel, fontWeight = FontWeight.Bold) },
+                label = { Text(area.label) },
+            )
+        }
+    }
+}
+
+private fun navigateToArea(navController: NavHostController, area: DashboardArea) {
+    if (area == DashboardArea.WORKSPACE) {
+        if (!navController.popBackStack(WORKSPACE_ROUTE, inclusive = false)) {
+            navController.navigate(WORKSPACE_ROUTE) { launchSingleTop = true }
+        }
+        return
+    }
+    navController.navigate(area.route) {
+        popUpTo(WORKSPACE_ROUTE) { inclusive = false }
+        launchSingleTop = true
+    }
+}
+
+@Composable
+private fun WorkspaceNavHost(
+    navController: NavHostController,
+    uiState: WorkspaceUiState,
+    actions: WorkspaceActions,
+    modifier: Modifier = Modifier,
+) {
+    NavHost(
+        navController = navController,
+        startDestination = WORKSPACE_ROUTE,
+        modifier = modifier,
+    ) {
+        composable(WORKSPACE_ROUTE) {
+            WorkspaceScreen(
+                uiState = uiState,
+                onRefresh = actions.refreshWorkspace,
+                onRetryProjects = actions.refreshProjects,
+                onOpenProject = { projectId ->
+                    navController.navigate("workspace/project/${Uri.encode(projectId)}")
+                },
+                onOpenApprovals = { navController.navigate(APPROVAL_ROUTE) },
+            )
+        }
+        composable(PROJECT_ROUTE) { entry ->
+            val projectId = entry.arguments?.getString("projectId").orEmpty()
+            val project = uiState.projects.valueOrNull()?.projects?.firstOrNull { it.id == projectId }
+            val missionId = project?.missionId
+            LaunchedEffect(missionId) {
+                missionId?.let(actions.loadProjectOverview)
+            }
+            MissionBoardScreen(
+                project = project,
+                missionsState = uiState.missions,
+                tasksState = uiState.tasks,
+                workersState = uiState.workers,
+                overviewState = missionId?.let(uiState.projectOverviews::get)
+                    ?: ReadState.NotRequested,
+                onRefresh = {
+                    actions.refreshMissions()
+                    actions.refreshTasks()
+                    actions.refreshWorkers()
+                    missionId?.let(actions.refreshProjectOverview)
+                },
+                onOpenTask = { taskId ->
+                    navController.navigate("workspace/task/${Uri.encode(taskId)}")
+                },
+            )
+        }
+        composable(APPROVAL_ROUTE) {
+            ApprovalInboxScreen(
+                tasksState = uiState.tasks,
+                onRefresh = actions.refreshTasks,
+                onOpenTask = { taskId ->
+                    navController.navigate("workspace/task/${Uri.encode(taskId)}")
+                },
+            )
+        }
+        composable(TASK_ROUTE) { entry ->
+            val taskId = entry.arguments?.getString("taskId").orEmpty()
+            LaunchedEffect(taskId) { actions.loadTask(taskId) }
+            val fallback = uiState.tasks.valueOrNull()?.firstOrNull { it.id == taskId }
+            TaskDetailScreen(
+                taskId = taskId,
+                taskState = uiState.taskDetails[taskId] ?: ReadState.NotRequested,
+                fallbackTask = fallback,
+                allTasks = uiState.tasks.valueOrNull().orEmpty(),
+                activityState = uiState.activity,
+                endpointOrigin = uiState.endpointOrigin,
+                onRefresh = { actions.refreshTask(taskId) },
+            )
+        }
+        composable(CRON_ROUTE) {
+            LaunchedEffect(Unit) { actions.loadCron() }
+            CronScreen(state = uiState.cron, onRefresh = actions.refreshCron)
+        }
+        composable(SYNCTHING_ROUTE) {
+            LaunchedEffect(Unit) { actions.loadSyncthing() }
+            SyncthingScreen(state = uiState.syncthing, onRefresh = actions.refreshSyncthing)
+        }
+    }
+}
+
+@Composable
+fun WorkspaceScreen(
+    uiState: WorkspaceUiState,
+    onRefresh: () -> Unit,
+    onRetryProjects: () -> Unit,
+    onOpenProject: (String) -> Unit,
+    onOpenApprovals: () -> Unit,
+) {
+    if (uiState.endpointReadiness == EndpointReadiness.MISSING) {
+        StateMessage(
+            title = "Endpoint required",
+            detail = "Save the coordinator’s Tailnet origin before opening Workspace.",
+        )
+        return
+    }
+    ProjectListScreen(
+        projectsState = uiState.projects,
+        approvalCount = uiState.approvalTasks.size,
+        hasPartialData = uiState.hasPartialData,
+        workerUnavailable = uiState.workerUnavailable,
+        onRefresh = onRefresh,
+        onRetry = onRetryProjects,
+        onOpenProject = onOpenProject,
+        onOpenApprovals = onOpenApprovals,
+    )
+}
+
+@Composable
+internal fun StateMessage(
+    title: String,
+    detail: String,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
+) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            shape = MaterialTheme.shapes.large,
+            tonalElevation = 2.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = detail,
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                onRetry?.let { retry ->
+                    Button(onClick = retry, modifier = Modifier.padding(top = 16.dp)) {
+                        Text("Retry")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LoadingMessage(label: String, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Text(
+                text = "Loading $label…",
+                modifier = Modifier.padding(top = 12.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun IssueBanner(issue: ReadIssue, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = if (issue.kind == ReadIssueKind.OFFLINE) "Offline" else "Partial data",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(issue.message, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+internal fun SnapshotFreshness(
+    label: String,
+    state: ReadState<*>,
+    modifier: Modifier = Modifier,
+) {
+    val data = state as? ReadState.Data<*> ?: return
+    val stale = data.isStale(System.currentTimeMillis())
+    Text(
+        text = buildString {
+            append(label)
+            append(" refreshed ")
+            append(formatRefreshAge(data.fetchedAtMillis))
+            if (data.refreshing) append(" • Refreshing")
+            if (stale) append(" • Stale")
+        },
+        modifier = modifier,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (stale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+internal fun StatusPill(status: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = humanize(status),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+internal fun <T> ReadState<T>.valueOrNull(): T? = (this as? ReadState.Data)?.value
+
+internal fun humanize(value: String): String = value
+    .replace('_', ' ')
+    .trim()
+    .replaceFirstChar { it.uppercase() }
+
+internal fun formatTimestamp(value: String?): String {
+    if (value.isNullOrBlank()) return "Not reported"
+    return runCatching {
+        val formatter = DateTimeFormatter.ofPattern("MMM d, HH:mm")
+        formatter.format(Instant.parse(value).atZone(ZoneId.systemDefault()))
+    }.getOrDefault(value)
+}
+
+internal fun formatRefreshAge(fetchedAtMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    val seconds = ((nowMillis - fetchedAtMillis).coerceAtLeast(0L) / 1_000L)
+    return when {
+        seconds < 60 -> "just now"
+        seconds < 3_600 -> "${seconds / 60}m ago"
+        seconds < 86_400 -> "${seconds / 3_600}h ago"
+        else -> "${seconds / 86_400}d ago"
+    }
+}

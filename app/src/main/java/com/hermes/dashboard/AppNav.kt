@@ -11,8 +11,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.hermes.dashboard.settings.EndpointSettingsScreen
 import com.hermes.dashboard.settings.EndpointSettingsViewModel
+import com.hermes.dashboard.workspace.WorkspaceActions
+import com.hermes.dashboard.workspace.WorkspaceDashboard
+import com.hermes.dashboard.workspace.WorkspaceViewModel
+import com.hermes.dashboard.workspace.WorkspaceViewModelFactory
 
 private const val ENDPOINT_SETTINGS_ROUTE = "endpoint-settings"
+private const val DASHBOARD_ROUTE = "dashboard"
 
 @Composable
 fun AppNav(container: AppContainer) {
@@ -32,6 +37,47 @@ fun AppNav(container: AppContainer) {
                 uiState = uiState,
                 onEndpointChanged = settingsViewModel::onInputChanged,
                 onSaveAndTest = settingsViewModel::saveAndTest,
+                onOpenDashboard = {
+                    navController.navigate(DASHBOARD_ROUTE) {
+                        popUpTo(ENDPOINT_SETTINGS_ROUTE) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+        composable(DASHBOARD_ROUTE) {
+            val workspaceViewModel: WorkspaceViewModel = viewModel(
+                factory = WorkspaceViewModelFactory(
+                    endpointStore = container.endpointStore,
+                    repositoryFactory = container.workspaceRepositoryFactory,
+                ),
+            )
+            val uiState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
+
+            WorkspaceDashboard(
+                uiState = uiState,
+                actions = WorkspaceActions(
+                    refreshWorkspace = workspaceViewModel::refreshWorkspace,
+                    refreshProjects = workspaceViewModel::refreshProjects,
+                    refreshMissions = workspaceViewModel::refreshMissions,
+                    refreshTasks = workspaceViewModel::refreshTasks,
+                    refreshWorkers = workspaceViewModel::refreshWorkers,
+                    loadProjectOverview = workspaceViewModel::loadProjectOverview,
+                    refreshProjectOverview = { missionId ->
+                        workspaceViewModel.loadProjectOverview(missionId, force = true)
+                    },
+                    loadTask = workspaceViewModel::loadTask,
+                    refreshTask = { taskId -> workspaceViewModel.loadTask(taskId, force = true) },
+                    loadCron = workspaceViewModel::loadCron,
+                    refreshCron = { workspaceViewModel.loadCron(force = true) },
+                    loadSyncthing = workspaceViewModel::loadSyncthing,
+                    refreshSyncthing = { workspaceViewModel.loadSyncthing(force = true) },
+                    openEndpointSettings = {
+                        if (!navController.popBackStack(ENDPOINT_SETTINGS_ROUTE, inclusive = false)) {
+                            navController.navigate(ENDPOINT_SETTINGS_ROUTE) { launchSingleTop = true }
+                        }
+                    },
+                ),
             )
         }
     }

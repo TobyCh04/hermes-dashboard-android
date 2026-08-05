@@ -2,7 +2,7 @@
 
 Native Android access client for the Hermes Dashboard control plane.
 
-T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
+T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows on top of that shell. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
 
 ## Repository boundary
 
@@ -62,7 +62,17 @@ Human mutations must render `409` stale/lifecycle conflicts and refetch current 
 - A bare MagicDNS hostname is normalized to HTTPS; a complete protected HTTP or HTTPS origin can also be entered.
 - A valid origin is saved locally before `/api/projects` is checked. Transport and non-2xx failures remain saved and render as `Unavailable`, so the user can correct or retry them.
 - There is no authentication screen. Tailscale membership, Tailnet ACLs, and the coordinator firewall remain the access boundary.
-- Workspace, mission, task, Cron, and Syncthing screens are later tasks. There is still no system telemetry, process list, session browser, general Hermes settings, remote shell, or Android-specific backend.
+- Workspace is opened explicitly after an origin has been saved. There is still no system telemetry, process list, session browser, general Hermes settings, remote shell, or Android-specific backend.
+
+## Read-only Workspace scope (T11.3)
+
+- The Workspace project grid links to a mission board with project health, workers, execution activity, task filters, and task cards.
+- Task detail provides read-only overview, verification/evidence, artifact download availability, and activity views. Coordinator filesystem paths remain opaque; only reduced repository labels are shown and URI-only artifacts are not treated as device files.
+- Tasks requiring a review or clarification appear in a full-screen approval inbox, but this milestone intentionally provides no approve, reject, retry, pause, resume, edit, or clarification-answer action.
+- Cron and Syncthing are independent read surfaces. A failure in either one does not replace a valid Workspace snapshot.
+- Projects, missions, tasks, and workers load independently. Successful snapshots stay visible with age and stale/error labels when a refresh fails; there is no Room snapshot cache yet.
+- Compact widths use bottom navigation and card/list layouts. Wider K Pad-class widths use a navigation rail while retaining the same mobile information architecture rather than rendering desktop tables.
+- The Android repository defines GET-only Workspace clients. It does not call any task, mission, project-plan, worker, verification, or artifact mutation route.
 
 ## Build and test
 
@@ -73,7 +83,7 @@ Use JDK 17 and an Android SDK with API 35 installed:
 ./gradlew connectedDebugAndroidTest
 ```
 
-The instrumented suite verifies launch navigation and Room persistence. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
+The instrumented suite verifies launch navigation, Room persistence, phone Workspace navigation, independent error rendering, and the adaptive K Pad navigation rail. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
 
 ```bash
 ./gradlew connectedDebugAndroidTest \
