@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +41,14 @@ fun TaskDetailScreen(
     allTasks: List<WorkspaceTask>,
     activityState: ReadState<List<ActivityEvent>>,
     endpointOrigin: String?,
+    mutation: MutationUiState,
     onRefresh: () -> Unit,
+    onPause: (Boolean, String) -> Unit,
+    onDependencies: (List<String>, String) -> Unit,
+    onRetry: (String, String) -> Unit,
+    onDecision: (String, String, String) -> Unit,
+    onDelete: (String) -> Unit,
+    onAnswerClarification: (String, String) -> Unit,
 ) {
     val task = taskState.valueOrNull() ?: fallbackTask
     var selectedSectionName by rememberSaveable(taskId) {
@@ -130,11 +135,35 @@ fun TaskDetailScreen(
 
         when (selectedSection) {
             TaskDetailSection.OVERVIEW -> item {
-                TaskOverview(task = task, allTasks = allTasks, onRefresh = onRefresh)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TaskOverview(task = task, allTasks = allTasks, onRefresh = onRefresh)
+                    if (!task.clarificationQuestion.isNullOrBlank() && task.clarificationAnswer.isNullOrBlank()) {
+                        ClarificationScreen(
+                            task = task,
+                            mutation = mutation,
+                            onAnswer = onAnswerClarification,
+                        )
+                    }
+                    TaskActionBar(
+                        task = task,
+                        allTasks = allTasks,
+                        mutation = mutation,
+                        onPause = onPause,
+                        onDependencies = onDependencies,
+                        onRetry = onRetry,
+                        onDecision = onDecision,
+                        onDelete = onDelete,
+                    )
+                }
             }
 
             TaskDetailSection.EVIDENCE -> item {
-                TaskEvidence(task = task, endpointOrigin = endpointOrigin)
+                ArtifactList(
+                    task = task,
+                    endpointOrigin = endpointOrigin,
+                    mutation = mutation,
+                    onRefresh = onRefresh,
+                )
             }
 
             TaskDetailSection.ACTIVITY -> item {
@@ -216,18 +245,6 @@ private fun TaskOverview(
             }
         }
 
-        task.clarificationQuestion?.takeIf { it.isNotBlank() }?.let { question ->
-            DetailCard(title = "Clarification") {
-                Text(question)
-                Text(
-                    text = task.clarificationAnswer?.takeIf { it.isNotBlank() }
-                        ?: "Awaiting an answer",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
         task.error?.let { error ->
             DetailCard(title = "Error") {
                 Text(
@@ -259,134 +276,7 @@ private fun TaskOverview(
 }
 
 @Composable
-private fun TaskEvidence(task: WorkspaceTask, endpointOrigin: String?) {
-    val uriHandler = LocalUriHandler.current
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        DetailCard(title = "Verification results") {
-            val summary = task.verificationSummary
-            Text(
-                text = if (summary.passed) "All required checks passed" else "Verification incomplete",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (summary.passed) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
-            )
-            if (summary.missing.isNotEmpty()) {
-                Text("Missing: ${summary.missing.joinToString()}", style = MaterialTheme.typography.bodySmall)
-            }
-            if (summary.failing.isNotEmpty()) {
-                Text("Failing: ${summary.failing.joinToString()}", style = MaterialTheme.typography.bodySmall)
-            }
-            if (summary.pending.isNotEmpty()) {
-                Text("Pending: ${summary.pending.joinToString()}", style = MaterialTheme.typography.bodySmall)
-            }
-            if (summary.results.isEmpty()) {
-                Text(
-                    "No verification results submitted.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                summary.results.forEach { result ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = result.name,
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                StatusPill(result.status)
-                            }
-                            result.summary?.let {
-                                Text(
-                                    text = it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = formatTimestamp(result.createdAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        DetailCard(title = "Artifacts") {
-            if (task.artifacts.isEmpty()) {
-                Text(
-                    "No artifacts submitted.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                task.artifacts.forEach { artifact ->
-                    val downloadUrl = endpointOrigin?.let { origin ->
-                        resolveArtifactDownloadUrl(origin, artifact.downloadUrl)
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 1.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = artifact.kind,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = listOfNotNull(
-                                    artifact.sizeBytes?.let(::formatBytes),
-                                    artifact.createdAt?.let(::formatTimestamp),
-                                ).joinToString(" • ").ifBlank { "Artifact metadata available" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (downloadUrl != null) {
-                                Button(
-                                    onClick = { uriHandler.openUri(downloadUrl) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("Download artifact")
-                                }
-                            } else {
-                                Text(
-                                    text = "Download unavailable (URI-only reference)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailCard(
+internal fun DetailCard(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -430,7 +320,7 @@ private fun coordinatorLabel(value: String?): String {
 private fun jsonDisplay(value: kotlinx.serialization.json.JsonElement): String =
     (value as? JsonPrimitive)?.contentOrNull ?: value.toString()
 
-private fun formatBytes(bytes: Long): String = when {
+internal fun formatBytes(bytes: Long): String = when {
     bytes < 1_024 -> "$bytes B"
     bytes < 1_048_576 -> "${bytes / 1_024} KB"
     bytes < 1_073_741_824 -> "${bytes / 1_048_576} MB"

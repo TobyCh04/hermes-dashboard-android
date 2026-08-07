@@ -126,10 +126,17 @@ fun TaskActionBar(
         if (task.status == "failed") {
             Button(
                 onClick = { open(TaskActionKind.RETRY) },
-                enabled = writesEnabled && task.attemptCount < task.maxAttempts,
+                enabled = writesEnabled,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Review and retry")
+            }
+            if (task.attemptCount >= task.maxAttempts) {
+                Text(
+                    "This is an explicit human retry and may exceed the automatic attempt budget.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (task.status == "blocked") {

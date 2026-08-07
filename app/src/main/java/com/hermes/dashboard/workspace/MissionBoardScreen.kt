@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +33,8 @@ fun MissionBoardScreen(
     workersState: ReadState<List<Worker>>,
     overviewState: ReadState<ProjectOverview>,
     onRefresh: () -> Unit,
+    onCreateTask: () -> Unit,
+    onEditPlan: () -> Unit,
     onOpenTask: (String) -> Unit,
 ) {
     if (project == null) {
@@ -85,6 +88,26 @@ fun MissionBoardScreen(
                     )
                 }
                 OutlinedButton(onClick = onRefresh) { Text("Refresh") }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onEditPlan,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Edit plan")
+                }
+                Button(
+                    onClick = onCreateTask,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("New task")
+                }
             }
         }
 

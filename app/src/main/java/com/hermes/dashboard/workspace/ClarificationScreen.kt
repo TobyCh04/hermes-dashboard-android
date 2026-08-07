@@ -66,7 +66,9 @@ fun ClarificationScreen(
                 attempted = true
                 if (answer.isNotBlank()) onAnswer(answer, idempotencyKey)
             },
-            enabled = mutation.isOnline && !mutation.isBusy && task.revision.isNotBlank(),
+            enabled = mutation.isOnline &&
+                !mutation.isBusy &&
+                task.revision.matches(Regex("[0-9a-f]{64}")),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(if (mutation.isBusy) "Sending…" else "Send exact answer")

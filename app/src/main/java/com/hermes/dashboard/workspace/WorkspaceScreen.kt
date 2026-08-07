@@ -43,6 +43,8 @@ import java.time.format.DateTimeFormatter
 
 private const val WORKSPACE_ROUTE = "workspace"
 private const val PROJECT_ROUTE = "workspace/project/{projectId}"
+private const val PROJECT_PLAN_ROUTE = "workspace/project/{projectId}/plan"
+private const val TASK_CREATE_ROUTE = "workspace/task-create/{projectId}"
 private const val APPROVAL_ROUTE = "workspace/approvals"
 private const val TASK_ROUTE = "workspace/task/{taskId}"
 private const val CRON_ROUTE = "cron"
@@ -105,6 +107,8 @@ fun WorkspaceDashboard(
     val canNavigateBack = route != WORKSPACE_ROUTE && route.startsWith(WORKSPACE_ROUTE)
     val title = when (route) {
         PROJECT_ROUTE -> "Mission board"
+        PROJECT_PLAN_ROUTE -> "Edit project plan"
+        TASK_CREATE_ROUTE -> "Create task"
         APPROVAL_ROUTE -> "Approval inbox"
         TASK_ROUTE -> "Task detail"
         CRON_ROUTE -> "Cron"
@@ -269,7 +273,47 @@ private fun WorkspaceNavHost(
                     actions.refreshWorkers()
                     missionId?.let(actions.refreshProjectOverview)
                 },
+                onCreateTask = {
+                    navController.navigate("workspace/task-create/${Uri.encode(projectId)}")
+                },
+                onEditPlan = {
+                    navController.navigate("workspace/project/${Uri.encode(projectId)}/plan")
+                },
                 onOpenTask = { taskId ->
+                    navController.navigate("workspace/task/${Uri.encode(taskId)}")
+                },
+            )
+        }
+        composable(PROJECT_PLAN_ROUTE) { entry ->
+            val projectId = entry.arguments?.getString("projectId").orEmpty()
+            val project = uiState.projects.valueOrNull()?.projects?.firstOrNull { it.id == projectId }
+            LaunchedEffect(projectId) { actions.loadProjectPlan(projectId) }
+            ProjectPlanScreen(
+                projectId = projectId,
+                fallbackProject = project,
+                planState = uiState.projectPlans[projectId] ?: ReadState.NotRequested,
+                mutation = uiState.mutation,
+                onRefresh = { actions.refreshProjectPlan(projectId) },
+                onSave = { request -> actions.updateProjectPlan(projectId, request) },
+            )
+        }
+        composable(TASK_CREATE_ROUTE) { entry ->
+            val projectId = entry.arguments?.getString("projectId").orEmpty()
+            val project = uiState.projects.valueOrNull()?.projects?.firstOrNull { it.id == projectId }
+            TaskCreateScreen(
+                initialProject = project,
+                projectsState = uiState.projects,
+                workersState = uiState.workers,
+                tasksState = uiState.tasks,
+                mutation = uiState.mutation,
+                onRefresh = {
+                    actions.refreshProjects()
+                    actions.refreshWorkers()
+                    actions.refreshTasks()
+                },
+                onSubmit = actions.createTask,
+                onTaskCreated = { taskId ->
+                    actions.clearMutationMessage()
                     navController.navigate("workspace/task/${Uri.encode(taskId)}")
                 },
             )
@@ -287,6 +331,7 @@ private fun WorkspaceNavHost(
             val taskId = entry.arguments?.getString("taskId").orEmpty()
             LaunchedEffect(taskId) { actions.loadTask(taskId) }
             val fallback = uiState.tasks.valueOrNull()?.firstOrNull { it.id == taskId }
+            val currentTask = uiState.taskDetails[taskId]?.valueOrNull() ?: fallback
             TaskDetailScreen(
                 taskId = taskId,
                 taskState = uiState.taskDetails[taskId] ?: ReadState.NotRequested,
@@ -294,7 +339,20 @@ private fun WorkspaceNavHost(
                 allTasks = uiState.tasks.valueOrNull().orEmpty(),
                 activityState = uiState.activity,
                 endpointOrigin = uiState.endpointOrigin,
+                mutation = uiState.mutation,
                 onRefresh = { actions.refreshTask(taskId) },
+                onPause = { paused, key -> currentTask?.let { actions.pauseTask(it, paused, key) } },
+                onDependencies = { dependencies, key ->
+                    currentTask?.let { actions.updateDependencies(it, dependencies, key) }
+                },
+                onRetry = { note, key -> currentTask?.let { actions.retryTask(it, note, key) } },
+                onDecision = { action, note, key ->
+                    currentTask?.let { actions.decideTask(it, action, note, key) }
+                },
+                onDelete = { key -> currentTask?.let { actions.deleteTask(it, key) } },
+                onAnswerClarification = { answer, key ->
+                    currentTask?.let { actions.answerClarification(it, answer, key) }
+                },
             )
         }
         composable(CRON_ROUTE) {

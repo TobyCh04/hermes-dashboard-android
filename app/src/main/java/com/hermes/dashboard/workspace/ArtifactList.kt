@@ -14,7 +14,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,8 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.getWorkInfosByTagFlow
 import com.hermes.dashboard.HermesDashboardApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
@@ -47,14 +49,28 @@ fun ArtifactList(
     }
     val workManager = remember(application) { WorkManager.getInstance(application) }
     val uploadTag = remember(task.id) { ArtifactUploadScheduler.tagForTask(task.id) }
-    val uploads by workManager.getWorkInfosByTagFlow(uploadTag).collectAsState(initial = emptyList())
+    var uploads by remember(task.id) { mutableStateOf(emptyList<WorkInfo>()) }
+    var uploadPollToken by remember(task.id) { mutableStateOf(0) }
     val latestUpload = uploads.lastOrNull()
     var localMessage by remember(task.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uploadTag, uploadPollToken) {
+        while (isActive) {
+            uploads = runCatching {
+                withContext(Dispatchers.IO) {
+                    workManager.getWorkInfosByTag(uploadTag).get()
+                }
+            }.getOrDefault(emptyList())
+            if (uploads.isEmpty() || uploads.all { it.state.isFinished }) break
+            delay(500)
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             localMessage = try {
                 scheduler.enqueue(task, uri)
+                uploadPollToken += 1
                 "Upload queued with recoverable exact-replay semantics."
             } catch (error: Throwable) {
                 error.message ?: "Could not queue upload"
@@ -137,7 +153,9 @@ fun ArtifactList(
                         ),
                     )
                 },
-                enabled = mutation.isOnline && !mutation.isBusy && task.revision.isNotBlank(),
+                enabled = mutation.isOnline &&
+                    !mutation.isBusy &&
+                    task.revision.matches(Regex("[0-9a-f]{64}")),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Upload task evidence")

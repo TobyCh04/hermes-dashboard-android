@@ -12,8 +12,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import kotlin.test.assertFailsWith
-
 class TaskMutationRepositoryTest {
     private lateinit var server: MockWebServer
     private lateinit var online: MutableStateFlow<Boolean>
@@ -41,7 +39,8 @@ class TaskMutationRepositoryTest {
     fun offlineMutationIsRejectedBeforeAnyRequestLeavesTheDevice() = runTest {
         online.value = false
 
-        assertFailsWith<OfflineMutationException> {
+        var offlineError: OfflineMutationException? = null
+        try {
             repository.pauseTask(
                 taskId = "task-1",
                 request = TaskPauseRequest(
@@ -50,8 +49,11 @@ class TaskMutationRepositoryTest {
                     idempotencyKey = "android-pause-1",
                 ),
             )
+        } catch (error: OfflineMutationException) {
+            offlineError = error
         }
 
+        assertTrue(offlineError != null)
         assertEquals(0, server.requestCount)
     }
 
@@ -101,7 +103,8 @@ class TaskMutationRepositoryTest {
                 ),
         )
 
-        val conflict = assertFailsWith<MutationConflictException> {
+        var conflict: MutationConflictException? = null
+        try {
             repository.decideTask(
                 "task-1",
                 TaskDecisionRequest(
@@ -111,12 +114,15 @@ class TaskMutationRepositoryTest {
                     idempotencyKey = "android-approve-1",
                 ),
             )
+        } catch (error: MutationConflictException) {
+            conflict = error
         }
 
-        assertEquals("stale_task_revision", conflict.code)
-        assertEquals(REVISION_B, conflict.currentRevision)
-        assertEquals("review", conflict.currentTask?.status)
-        assertTrue(conflict.displayMessage.contains("review"))
+        val actualConflict = conflict ?: error("Expected a stale revision conflict")
+        assertEquals("stale_task_revision", actualConflict.code)
+        assertEquals(REVISION_B, actualConflict.currentRevision)
+        assertEquals("review", actualConflict.currentTask?.status)
+        assertTrue(actualConflict.displayMessage.contains("review"))
         assertEquals(1, server.requestCount)
     }
 
