@@ -8,12 +8,18 @@ import com.hermes.dashboard.settings.EndpointStore
 import com.hermes.dashboard.settings.RetrofitEndpointHealthChecker
 import com.hermes.dashboard.settings.RoomEndpointStore
 import com.hermes.dashboard.workspace.RetrofitWorkspaceRepository
+import com.hermes.dashboard.workspace.AndroidMutationConnectivity
+import com.hermes.dashboard.workspace.MutationConnectivity
+import com.hermes.dashboard.workspace.TaskMutationRepository
+import com.hermes.dashboard.workspace.TaskMutationRepositoryFactory
 import com.hermes.dashboard.workspace.WorkspaceRepositoryFactory
 
 interface AppContainer {
     val endpointStore: EndpointStore
     val endpointHealthChecker: EndpointHealthChecker
     val workspaceRepositoryFactory: WorkspaceRepositoryFactory
+    val mutationConnectivity: MutationConnectivity
+    val taskMutationRepositoryFactory: TaskMutationRepositoryFactory
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -25,6 +31,11 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val endpointStore: EndpointStore = RoomEndpointStore(database.endpointDao())
     override val endpointHealthChecker: EndpointHealthChecker = RetrofitEndpointHealthChecker()
+    override val mutationConnectivity: MutationConnectivity = AndroidMutationConnectivity(context)
     override val workspaceRepositoryFactory: WorkspaceRepositoryFactory =
         WorkspaceRepositoryFactory(::RetrofitWorkspaceRepository)
+    override val taskMutationRepositoryFactory: TaskMutationRepositoryFactory =
+        TaskMutationRepositoryFactory { origin ->
+            TaskMutationRepository(origin, mutationConnectivity)
+        }
 }

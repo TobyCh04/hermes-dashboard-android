@@ -40,6 +40,7 @@ enum class ReadSource(val label: String) {
     TASK_DETAIL("task detail"),
     ACTIVITY("activity"),
     PROJECT_OVERVIEW("project timeline"),
+    PROJECT_PLAN("project plan"),
     CRON("Cron"),
     SYNCTHING("Syncthing"),
 }
@@ -51,6 +52,18 @@ data class ReadIssue(
     val occurredAtMillis: Long,
     val detail: String? = null,
 )
+
+data class MutationUiState(
+    val isOnline: Boolean = true,
+    val inFlightAction: String? = null,
+    val message: String? = null,
+    val error: String? = null,
+    val conflict: MutationConflictException? = null,
+    val lastCreatedTaskId: String? = null,
+) {
+    val isBusy: Boolean
+        get() = inFlightAction != null
+}
 
 sealed interface ReadState<out T> {
     data object NotRequested : ReadState<Nothing>
@@ -81,8 +94,10 @@ data class WorkspaceUiState(
     val activity: ReadState<List<ActivityEvent>> = ReadState.NotRequested,
     val projectOverviews: Map<String, ReadState<ProjectOverview>> = emptyMap(),
     val taskDetails: Map<String, ReadState<WorkspaceTask>> = emptyMap(),
+    val projectPlans: Map<String, ReadState<ProjectPlanResponse>> = emptyMap(),
     val cron: ReadState<CronResponse> = ReadState.NotRequested,
     val syncthing: ReadState<SyncthingSnapshot> = ReadState.NotRequested,
+    val mutation: MutationUiState = MutationUiState(),
 ) {
     val hasPartialData: Boolean
         get() {
@@ -112,14 +127,26 @@ class WorkspaceViewModel(
     private val endpointStore: EndpointStore,
     private val repositoryFactory: WorkspaceRepositoryFactory,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val mutationRepositoryFactory: TaskMutationRepositoryFactory? = null,
+    private val mutationConnectivity: MutationConnectivity? = null,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow(WorkspaceUiState())
     val uiState: StateFlow<WorkspaceUiState> = mutableUiState.asStateFlow()
 
     private var repository: WorkspaceRepository? = null
+    private var mutationRepository: TaskMutationRepository? = null
     private var repositoryGeneration: Long = 0L
 
     init {
+        mutationConnectivity?.let { connectivity ->
+            viewModelScope.launch {
+                connectivity.isOnline.collectLatest { online ->
+                    mutableUiState.update { state ->
+                        state.copy(mutation = state.mutation.copy(isOnline = online))
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             endpointStore.endpoint.distinctUntilChanged().collectLatest { savedOrigin ->
                 repositoryGeneration += 1
@@ -127,15 +154,23 @@ class WorkspaceViewModel(
                 val origin = savedOrigin?.trim()?.takeIf { it.isNotEmpty() }
                 if (origin == null) {
                     repository = null
+                    mutationRepository = null
                     mutableUiState.value = WorkspaceUiState(
                         endpointReadiness = EndpointReadiness.MISSING,
+                        mutation = MutationUiState(
+                            isOnline = mutationConnectivity?.isOnline?.value ?: true,
+                        ),
                     )
                 } else {
                     val nextRepository = repositoryFactory.create(origin)
                     repository = nextRepository
+                    mutationRepository = mutationRepositoryFactory?.create(origin)
                     mutableUiState.value = WorkspaceUiState(
                         endpointReadiness = EndpointReadiness.READY,
                         endpointOrigin = origin,
+                        mutation = MutationUiState(
+                            isOnline = mutationConnectivity?.isOnline?.value ?: true,
+                        ),
                     )
                     loadInitialWorkspace(nextRepository, generation)
                 }
@@ -228,6 +263,147 @@ class WorkspaceViewModel(
                 updateState = { next -> mutableUiState.update { it.copy(syncthing = next) } },
                 loader = activeRepository::loadSyncthing,
             )
+        }
+    }
+
+    fun clearMutationMessage() {
+        mutableUiState.update { state ->
+            state.copy(
+                mutation = state.mutation.copy(
+                    message = null,
+                    error = null,
+                    conflict = null,
+                    lastCreatedTaskId = null,
+                ),
+            )
+        }
+    }
+
+    fun loadProjectPlan(projectId: String, force: Boolean = false) {
+        val readRepository = repository ?: return
+        val writeRepository = mutationRepository ?: return
+        val generation = repositoryGeneration
+        if (!force && mutableUiState.value.projectPlans[projectId] is ReadState.Data) return
+        viewModelScope.launch {
+            read(
+                activeRepository = readRepository,
+                generation = generation,
+                source = ReadSource.PROJECT_PLAN,
+                current = {
+                    mutableUiState.value.projectPlans[projectId] ?: ReadState.NotRequested
+                },
+                updateState = { next ->
+                    mutableUiState.update { state ->
+                        state.copy(projectPlans = state.projectPlans + (projectId to next))
+                    }
+                },
+                loader = { writeRepository.loadProjectPlan(projectId) },
+            )
+        }
+    }
+
+    fun createTask(request: TaskCreateRequest) {
+        runMutation("create task", "Task created and queued for worker review") { active ->
+            val task = active.createTask(request)
+            applyTask(task)
+            mutableUiState.update { state ->
+                state.copy(mutation = state.mutation.copy(lastCreatedTaskId = task.id))
+            }
+        }
+    }
+
+    fun updateProjectPlan(projectId: String, request: ProjectPlanUpdateRequest) {
+        runMutation("save plan", "Project plan saved") { active ->
+            val response = active.updateProjectPlan(projectId, request)
+            val plan = ProjectPlanResponse(
+                project = response.project,
+                sync = PlanSync(status = "synced", source = "markdown", sha256 = response.sourceSha256),
+            )
+            mutableUiState.update { state ->
+                val projects = (state.projects as? ReadState.Data)?.let { current ->
+                    current.copy(
+                        value = current.value.copy(
+                            projects = current.value.projects.map { project ->
+                                if (project.id == projectId) response.project else project
+                            },
+                        ),
+                    )
+                } ?: state.projects
+                state.copy(
+                    projects = projects,
+                    projectPlans = state.projectPlans + (
+                        projectId to ReadState.Data(plan, nowMillis())
+                        ),
+                )
+            }
+        }
+    }
+
+    fun pauseTask(task: WorkspaceTask, paused: Boolean, idempotencyKey: String) {
+        runTaskMutation(if (paused) "pause task" else "resume task", task.id) { active ->
+            active.pauseTask(
+                task.id,
+                TaskPauseRequest(paused, task.requireRevision(), idempotencyKey),
+            )
+        }
+    }
+
+    fun updateDependencies(task: WorkspaceTask, dependencies: List<String>, idempotencyKey: String) {
+        runTaskMutation("change dependencies", task.id) { active ->
+            active.updateDependencies(
+                task.id,
+                TaskDependenciesRequest(dependencies.distinct(), task.requireRevision(), idempotencyKey),
+            )
+        }
+    }
+
+    fun answerClarification(task: WorkspaceTask, answer: String, idempotencyKey: String) {
+        runTaskMutation("answer clarification", task.id) { active ->
+            active.answerClarification(
+                task.id,
+                TaskClarificationAnswerRequest(answer.trim(), task.requireRevision(), idempotencyKey),
+            )
+        }
+    }
+
+    fun retryTask(task: WorkspaceTask, note: String, idempotencyKey: String) {
+        runTaskMutation("retry task", task.id) { active ->
+            active.retryTask(
+                task.id,
+                TaskRetryRequest(note.trim(), task.requireRevision(), idempotencyKey),
+            )
+        }
+    }
+
+    fun decideTask(task: WorkspaceTask, action: String, note: String, idempotencyKey: String) {
+        require(action == "approve" || action == "reject")
+        runTaskMutation("$action task", task.id) { active ->
+            active.decideTask(
+                task.id,
+                TaskDecisionRequest(
+                    action = action,
+                    note = note.trim(),
+                    rerun = false,
+                    forceApprove = false,
+                    expectedRevision = task.requireRevision(),
+                    idempotencyKey = idempotencyKey,
+                ),
+            )
+        }
+    }
+
+    fun deleteTask(task: WorkspaceTask, idempotencyKey: String) {
+        runMutation("delete task", "Unstarted task deleted") { active ->
+            active.deleteTask(
+                task.id,
+                TaskDeleteRequest(task.requireRevision(), idempotencyKey),
+            )
+            mutableUiState.update { state ->
+                val tasks = (state.tasks as? ReadState.Data)?.let { current ->
+                    current.copy(value = current.value.filterNot { it.id == task.id })
+                } ?: state.tasks
+                state.copy(tasks = tasks, taskDetails = state.taskDetails - task.id)
+            }
         }
     }
 
@@ -378,6 +554,114 @@ class WorkspaceViewModel(
         }
     }
 
+    private fun runTaskMutation(
+        action: String,
+        taskId: String,
+        block: suspend (TaskMutationRepository) -> WorkspaceTask,
+    ) {
+        runMutation(action, "Task state and evidence refreshed") { active ->
+            val task = block(active)
+            check(task.id == taskId)
+            applyTask(task)
+        }
+    }
+
+    private fun runMutation(
+        action: String,
+        successMessage: String,
+        block: suspend (TaskMutationRepository) -> Unit,
+    ) {
+        val active = mutationRepository
+        if (active == null) {
+            mutableUiState.update { state ->
+                state.copy(mutation = state.mutation.copy(error = "Configure a dashboard endpoint first"))
+            }
+            return
+        }
+        if (mutableUiState.value.mutation.isBusy) return
+        mutableUiState.update { state ->
+            state.copy(
+                mutation = state.mutation.copy(
+                    inFlightAction = action,
+                    message = null,
+                    error = null,
+                    conflict = null,
+                ),
+            )
+        }
+        val generation = repositoryGeneration
+        viewModelScope.launch {
+            try {
+                block(active)
+                if (active !== mutationRepository || generation != repositoryGeneration) return@launch
+                mutableUiState.update { state ->
+                    state.copy(
+                        mutation = state.mutation.copy(
+                            inFlightAction = null,
+                            message = successMessage,
+                            error = null,
+                            conflict = null,
+                        ),
+                    )
+                }
+                repository?.let { readRepository ->
+                    readActivity(readRepository, generation)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (conflict: MutationConflictException) {
+                conflict.currentTask?.let(::applyTask)
+                mutableUiState.update { state ->
+                    state.copy(
+                        mutation = state.mutation.copy(
+                            inFlightAction = null,
+                            error = conflict.displayMessage,
+                            conflict = conflict,
+                        ),
+                    )
+                }
+            } catch (error: Throwable) {
+                val message = when (error) {
+                    is OfflineMutationException -> error.message.orEmpty()
+                    is MutationHttpException -> error.message
+                    is IOException -> "Request interrupted. The outcome may be unknown; retry only the exact pending action."
+                    else -> error.message ?: "Mutation failed"
+                }
+                mutableUiState.update { state ->
+                    state.copy(
+                        mutation = state.mutation.copy(
+                            inFlightAction = null,
+                            error = message,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyTask(task: WorkspaceTask) {
+        mutableUiState.update { state ->
+            val tasks = (state.tasks as? ReadState.Data)?.let { current ->
+                val existing = current.value.any { it.id == task.id }
+                current.copy(
+                    value = if (existing) {
+                        current.value.map { item -> if (item.id == task.id) task else item }
+                    } else {
+                        listOf(task) + current.value
+                    },
+                    fetchedAtMillis = nowMillis(),
+                    issue = null,
+                )
+            } ?: ReadState.Data(listOf(task), nowMillis())
+            state.copy(
+                tasks = tasks,
+                taskDetails = state.taskDetails + (
+                    task.id to ReadState.Data(task, nowMillis())
+                    ),
+            )
+        }
+    }
+
     private fun isCurrentRepository(
         activeRepository: WorkspaceRepository,
         generation: Long,
@@ -392,12 +676,26 @@ class WorkspaceViewModel(
 class WorkspaceViewModelFactory(
     private val endpointStore: EndpointStore,
     private val repositoryFactory: WorkspaceRepositoryFactory,
+    private val mutationRepositoryFactory: TaskMutationRepositoryFactory? = null,
+    private val mutationConnectivity: MutationConnectivity? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(WorkspaceViewModel::class.java))
-        return WorkspaceViewModel(endpointStore, repositoryFactory) as T
+        return WorkspaceViewModel(
+            endpointStore = endpointStore,
+            repositoryFactory = repositoryFactory,
+            mutationRepositoryFactory = mutationRepositoryFactory,
+            mutationConnectivity = mutationConnectivity,
+        ) as T
     }
+}
+
+private fun WorkspaceTask.requireRevision(): String {
+    check(revision.matches(Regex("[0-9a-f]{64}"))) {
+        "Refresh the task before changing it"
+    }
+    return revision
 }
 
 private fun Throwable.toReadIssue(source: ReadSource, nowMillis: Long): ReadIssue {

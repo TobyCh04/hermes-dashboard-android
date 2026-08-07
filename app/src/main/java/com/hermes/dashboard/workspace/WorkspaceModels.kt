@@ -22,6 +22,9 @@ data class ProjectSummary(
     @SerialName("next_step") val nextStep: String? = null,
     val deadline: String? = null,
     val category: String? = null,
+    val repository: String = "",
+    @SerialName("default_branch") val branch: String = "",
+    @SerialName("default_worktree") val worktree: String = "",
     @SerialName("mission_id") val missionId: String? = null,
     val execution: ProjectExecution = ProjectExecution(),
     @SerialName("plan_sync") val planSync: PlanSync? = null,
@@ -128,6 +131,7 @@ data class WorkspaceTask(
     val title: String,
     val description: String? = null,
     val status: String = "unknown",
+    val revision: String = "",
     val repository: String? = null,
     val machine: String? = null,
     val branch: String? = null,
@@ -154,6 +158,7 @@ data class WorkspaceTask(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("completed_at") val completedAt: String? = null,
+    @SerialName("idempotent_replay") val idempotentReplay: Boolean = false,
 ) {
     val needsHumanAction: Boolean
         get() = status in HUMAN_ACTION_STATUSES || (
@@ -318,3 +323,110 @@ data class SyncthingFolder(
     val displayName: String
         get() = label?.takeIf { it.isNotBlank() } ?: id
 }
+
+@Serializable
+data class TaskCreateRequest(
+    @SerialName("mission_id") val missionId: String? = null,
+    @SerialName("target_worker_id") val targetWorkerId: String? = null,
+    val title: String,
+    val description: String,
+    val repository: String,
+    val machine: String,
+    val branch: String? = null,
+    val worktree: String? = null,
+    val model: String? = null,
+    @SerialName("reasoning_level") val reasoningLevel: String? = null,
+    val dependencies: List<String> = emptyList(),
+    @SerialName("required_capabilities") val requiredCapabilities: List<String> = emptyList(),
+    @SerialName("required_verifications") val requiredVerifications: List<String> = emptyList(),
+    @SerialName("max_attempts") val maxAttempts: Int = 1,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskPauseRequest(
+    val paused: Boolean,
+    @SerialName("expected_revision") val expectedRevision: String,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskDependenciesRequest(
+    val dependencies: List<String>,
+    @SerialName("expected_revision") val expectedRevision: String,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskClarificationAnswerRequest(
+    val answer: String,
+    @SerialName("expected_revision") val expectedRevision: String,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskRetryRequest(
+    val note: String = "",
+    @SerialName("expected_revision") val expectedRevision: String,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskDecisionRequest(
+    val action: String,
+    val note: String = "",
+    val rerun: Boolean = false,
+    @SerialName("force_approve") val forceApprove: Boolean = false,
+    @SerialName("expected_revision") val expectedRevision: String,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskDeleteRequest(
+    @SerialName("expected_revision") val expectedRevision: String,
+    @SerialName("idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class TaskDeleteResponse(
+    val deleted: Boolean,
+    val task: WorkspaceTask,
+    @SerialName("idempotent_replay") val idempotentReplay: Boolean = false,
+)
+
+@Serializable
+data class ProjectPlanResponse(
+    val project: ProjectSummary,
+    val markdown: String? = null,
+    val path: String? = null,
+    @SerialName("relative_path") val relativePath: String? = null,
+    val sync: PlanSync = PlanSync(),
+)
+
+@Serializable
+data class ProjectPlanUpdateRequest(
+    val name: String? = null,
+    val phase: String? = null,
+    val status: String? = null,
+    @SerialName("next_step") val nextStep: String? = null,
+    val progress: Int? = null,
+    val deadline: String? = null,
+    val category: String? = null,
+    @SerialName("_source_sha256") val sourceSha256: String,
+    @SerialName("_idempotency_key") val idempotencyKey: String,
+)
+
+@Serializable
+data class ProjectPlanUpdateResponse(
+    val ok: Boolean,
+    val project: ProjectSummary,
+    @SerialName("_source_sha256") val sourceSha256: String,
+    @SerialName("idempotent_replay") val idempotentReplay: Boolean = false,
+)
+
+@Serializable
+data class ArtifactUploadResponse(
+    val artifact: Artifact,
+    val task: WorkspaceTask,
+    @SerialName("idempotent_replay") val idempotentReplay: Boolean = false,
+)

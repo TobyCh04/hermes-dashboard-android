@@ -34,6 +34,7 @@ object ApiContract {
         const val CLARIFICATION_ANSWER = "$ROOT/tasks/{task_id}/clarification/answer"
         const val RETRY = "$ROOT/tasks/{task_id}/retry"
         const val DECISION = "$ROOT/tasks/{task_id}/decision"
+        const val HUMAN_ARTIFACT_UPLOAD = "$ROOT/tasks/{task_id}/artifacts/human-upload"
         const val ARTIFACT_DOWNLOAD = "$ROOT/artifacts/{artifact_id}/download"
     }
 

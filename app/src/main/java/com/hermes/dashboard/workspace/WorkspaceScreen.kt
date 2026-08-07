@@ -63,6 +63,17 @@ data class WorkspaceActions(
     val refreshCron: () -> Unit = {},
     val loadSyncthing: () -> Unit = {},
     val refreshSyncthing: () -> Unit = {},
+    val loadProjectPlan: (String) -> Unit = {},
+    val refreshProjectPlan: (String) -> Unit = {},
+    val createTask: (TaskCreateRequest) -> Unit = {},
+    val updateProjectPlan: (String, ProjectPlanUpdateRequest) -> Unit = { _, _ -> },
+    val pauseTask: (WorkspaceTask, Boolean, String) -> Unit = { _, _, _ -> },
+    val updateDependencies: (WorkspaceTask, List<String>, String) -> Unit = { _, _, _ -> },
+    val answerClarification: (WorkspaceTask, String, String) -> Unit = { _, _, _ -> },
+    val retryTask: (WorkspaceTask, String, String) -> Unit = { _, _, _ -> },
+    val decideTask: (WorkspaceTask, String, String, String) -> Unit = { _, _, _, _ -> },
+    val deleteTask: (WorkspaceTask, String) -> Unit = { _, _ -> },
+    val clearMutationMessage: () -> Unit = {},
     val openEndpointSettings: () -> Unit = {},
 )
 

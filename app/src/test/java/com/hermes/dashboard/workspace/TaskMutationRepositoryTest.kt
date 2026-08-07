@@ -1,0 +1,150 @@
+package com.hermes.dashboard.workspace
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import kotlin.test.assertFailsWith
+
+class TaskMutationRepositoryTest {
+    private lateinit var server: MockWebServer
+    private lateinit var online: MutableStateFlow<Boolean>
+    private lateinit var repository: TaskMutationRepository
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        online = MutableStateFlow(true)
+        repository = TaskMutationRepository(
+            origin = server.url("/").toString(),
+            connectivity = object : MutationConnectivity {
+                override val isOnline = online
+            },
+        )
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun offlineMutationIsRejectedBeforeAnyRequestLeavesTheDevice() = runTest {
+        online.value = false
+
+        assertFailsWith<OfflineMutationException> {
+            repository.pauseTask(
+                taskId = "task-1",
+                request = TaskPauseRequest(
+                    paused = true,
+                    expectedRevision = REVISION_A,
+                    idempotencyKey = "android-pause-1",
+                ),
+            )
+        }
+
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun repeatedSubmissionUsesTheExactSameIdempotencyKeyAndPayload() = runTest {
+        server.enqueue(MockResponse().setBody(taskJson(idempotentReplay = false)))
+        server.enqueue(MockResponse().setBody(taskJson(idempotentReplay = true)))
+        val request = TaskPauseRequest(
+            paused = true,
+            expectedRevision = REVISION_A,
+            idempotencyKey = "android-pause-1",
+        )
+
+        val first = repository.pauseTask("task-1", request)
+        val replay = repository.pauseTask("task-1", request)
+
+        assertFalse(first.idempotentReplay)
+        assertTrue(replay.idempotentReplay)
+        val firstRequest = server.takeRequest()
+        val secondRequest = server.takeRequest()
+        val firstBody = firstRequest.body.readUtf8()
+        val secondBody = secondRequest.body.readUtf8()
+        assertEquals("PATCH", firstRequest.method)
+        assertEquals("/api/control-plane/tasks/task-1/pause", firstRequest.path)
+        assertEquals(firstBody, secondBody)
+        assertEquals(
+            setOf("paused", "expected_revision", "idempotency_key"),
+            Json.parseToJsonElement(secondBody).jsonObject.keys,
+        )
+    }
+
+    @Test
+    fun staleRevisionConflictCarriesCurrentTaskForConflictRendering() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(409)
+                .setBody(
+                    """{
+                      "detail": {
+                        "code": "stale_task_revision",
+                        "message": "Task changed since it was loaded; review the current state before retrying",
+                        "expected_revision": "$REVISION_A",
+                        "current_revision": "$REVISION_B",
+                        "current_task": ${taskJson(revision = REVISION_B, status = "review")}
+                      }
+                    }""".trimIndent(),
+                ),
+        )
+
+        val conflict = assertFailsWith<MutationConflictException> {
+            repository.decideTask(
+                "task-1",
+                TaskDecisionRequest(
+                    action = "approve",
+                    note = "Reviewed on Android",
+                    expectedRevision = REVISION_A,
+                    idempotencyKey = "android-approve-1",
+                ),
+            )
+        }
+
+        assertEquals("stale_task_revision", conflict.code)
+        assertEquals(REVISION_B, conflict.currentRevision)
+        assertEquals("review", conflict.currentTask?.status)
+        assertTrue(conflict.displayMessage.contains("review"))
+        assertEquals(1, server.requestCount)
+    }
+
+    private fun taskJson(
+        revision: String = REVISION_B,
+        status: String = "blocked",
+        idempotentReplay: Boolean = false,
+    ) = """{
+      "id": "task-1",
+      "title": "Safe Android mutation",
+      "description": "Use exact replay semantics",
+      "status": "$status",
+      "repository": "C:/repo",
+      "machine": "mini",
+      "revision": "$revision",
+      "idempotent_replay": $idempotentReplay,
+      "verification_summary": {
+        "required": ["py_compile"],
+        "latest": {},
+        "missing": ["py_compile"],
+        "failed": [],
+        "pending": [],
+        "passed": false
+      }
+    }""".trimIndent()
+
+    companion object {
+        private val REVISION_A = "a".repeat(64)
+        private val REVISION_B = "b".repeat(64)
+    }
+}

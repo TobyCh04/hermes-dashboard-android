@@ -50,6 +50,8 @@ fun AppNav(container: AppContainer) {
                 factory = WorkspaceViewModelFactory(
                     endpointStore = container.endpointStore,
                     repositoryFactory = container.workspaceRepositoryFactory,
+                    mutationRepositoryFactory = container.taskMutationRepositoryFactory,
+                    mutationConnectivity = container.mutationConnectivity,
                 ),
             )
             val uiState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
@@ -72,6 +74,19 @@ fun AppNav(container: AppContainer) {
                     refreshCron = { workspaceViewModel.loadCron(force = true) },
                     loadSyncthing = workspaceViewModel::loadSyncthing,
                     refreshSyncthing = { workspaceViewModel.loadSyncthing(force = true) },
+                    loadProjectPlan = workspaceViewModel::loadProjectPlan,
+                    refreshProjectPlan = { projectId ->
+                        workspaceViewModel.loadProjectPlan(projectId, force = true)
+                    },
+                    createTask = workspaceViewModel::createTask,
+                    updateProjectPlan = workspaceViewModel::updateProjectPlan,
+                    pauseTask = workspaceViewModel::pauseTask,
+                    updateDependencies = workspaceViewModel::updateDependencies,
+                    answerClarification = workspaceViewModel::answerClarification,
+                    retryTask = workspaceViewModel::retryTask,
+                    decideTask = workspaceViewModel::decideTask,
+                    deleteTask = workspaceViewModel::deleteTask,
+                    clearMutationMessage = workspaceViewModel::clearMutationMessage,
                     openEndpointSettings = {
                         if (!navController.popBackStack(ENDPOINT_SETTINGS_ROUTE, inclusive = false)) {
                             navController.navigate(ENDPOINT_SETTINGS_ROUTE) { launchSingleTop = true }
