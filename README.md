@@ -83,6 +83,17 @@ Use JDK 17 and an Android SDK with API 35 installed:
 ./gradlew connectedDebugAndroidTest
 ```
 
+For a private sideloaded build, `local.properties` may provide a default
+endpoint without putting a personal Tailnet hostname or IP address in Git:
+
+```properties
+hermes.default.origin=https://<coordinator-host>.<tailnet-name>.ts.net
+```
+
+The value is embedded in that local APK as the initial endpoint-field value.
+The endpoint remains editable in the app, and a previously saved endpoint
+takes precedence. `local.properties` is ignored by this repository.
+
 The instrumented suite verifies launch navigation, Room persistence, phone Workspace navigation, independent error rendering, and the adaptive K Pad navigation rail. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
 
 ```bash

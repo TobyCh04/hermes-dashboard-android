@@ -34,6 +34,38 @@ class EndpointSettingsViewModelTest {
     }
 
     @Test
+    fun configuredDefaultOriginPrefillsWithoutPersistingIt() = runTest(mainDispatcherRule.dispatcher) {
+        val store = FakeEndpointStore()
+        val viewModel = EndpointSettingsViewModel(
+            endpointStore = store,
+            healthChecker = FakeEndpointHealthChecker(EndpointHealth.Healthy),
+            defaultOrigin = "https://coordinator.example.ts.net",
+        )
+
+        advanceUntilIdle()
+
+        assertEquals("https://coordinator.example.ts.net", viewModel.uiState.value.input)
+        assertNull(store.savedOrigin)
+        assertNull(viewModel.uiState.value.savedOrigin)
+        assertEquals(ConnectionState.NotChecked, viewModel.uiState.value.connectionState)
+    }
+
+    @Test
+    fun savedOriginTakesPrecedenceOverConfiguredDefault() = runTest(mainDispatcherRule.dispatcher) {
+        val store = FakeEndpointStore("https://saved.example.ts.net")
+        val viewModel = EndpointSettingsViewModel(
+            endpointStore = store,
+            healthChecker = FakeEndpointHealthChecker(EndpointHealth.Healthy),
+            defaultOrigin = "https://default.example.ts.net",
+        )
+
+        advanceUntilIdle()
+
+        assertEquals("https://saved.example.ts.net", viewModel.uiState.value.input)
+        assertEquals("https://saved.example.ts.net", viewModel.uiState.value.savedOrigin)
+    }
+
+    @Test
     fun unavailableEndpointRemainsSavedAndShowsFailure() = runTest(mainDispatcherRule.dispatcher) {
         val unavailable = EndpointHealth.Unavailable("Dashboard returned HTTP 503.")
         val store = FakeEndpointStore()

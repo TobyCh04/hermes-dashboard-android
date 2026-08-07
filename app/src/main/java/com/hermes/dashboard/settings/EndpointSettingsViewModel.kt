@@ -2,6 +2,7 @@ package com.hermes.dashboard.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hermes.dashboard.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,10 +28,14 @@ data class EndpointSettingsUiState(
 class EndpointSettingsViewModel(
     private val endpointStore: EndpointStore,
     private val healthChecker: EndpointHealthChecker,
+    defaultOrigin: String? = BuildConfig.DEFAULT_ENDPOINT_ORIGIN,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow(EndpointSettingsUiState())
     val uiState: StateFlow<EndpointSettingsUiState> = mutableUiState.asStateFlow()
 
+    private val configuredDefaultOrigin = defaultOrigin
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
     private var inputWasEdited = false
 
     init {
@@ -38,7 +43,11 @@ class EndpointSettingsViewModel(
             endpointStore.endpoint.collect { savedOrigin ->
                 mutableUiState.update { current ->
                     current.copy(
-                        input = if (inputWasEdited) current.input else savedOrigin.orEmpty(),
+                        input = if (inputWasEdited) {
+                            current.input
+                        } else {
+                            savedOrigin ?: current.input.ifEmpty { configuredDefaultOrigin.orEmpty() }
+                        },
                         savedOrigin = savedOrigin,
                         storedEndpointLoaded = true,
                     )
