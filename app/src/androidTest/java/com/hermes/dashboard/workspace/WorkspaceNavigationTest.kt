@@ -20,7 +20,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.hermes.dashboard.AppTheme
+import com.hermes.dashboard.monitoring.MonitorError
+import com.hermes.dashboard.monitoring.MonitorErrorKind
+import com.hermes.dashboard.monitoring.MonitorUiState
+import com.hermes.dashboard.syncthing.SyncthingSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -94,23 +99,21 @@ class WorkspaceNavigationTest {
 
     @Test
     fun syncthingErrorDoesNotReplaceWorkspaceWhenReturningToIt() {
-        var syncthingLoads = 0
+        val activeStates = mutableListOf<Boolean>()
         composeRule.setContent {
             AppTheme {
                 Box(Modifier.width(400.dp).height(900.dp)) {
                     WorkspaceDashboard(
-                        uiState = populatedState().copy(
-                            syncthing = ReadState.Error(
-                                ReadIssue(
-                                    source = ReadSource.SYNCTHING,
-                                    kind = ReadIssueKind.OFFLINE,
-                                    message = "Syncthing is unavailable.",
-                                    occurredAtMillis = 1_000L,
-                                ),
+                        uiState = populatedState(),
+                        syncthingState = MonitorUiState<SyncthingSnapshot>(
+                            endpointConfigured = true,
+                            error = MonitorError(
+                                kind = MonitorErrorKind.OFFLINE,
+                                message = "Syncthing is unavailable.",
                             ),
                         ),
                         actions = WorkspaceActions(
-                            loadSyncthing = { syncthingLoads += 1 },
+                            setSyncthingActive = { activeStates += it },
                         ),
                     )
                 }
@@ -121,7 +124,10 @@ class WorkspaceNavigationTest {
         composeRule.onNodeWithText("Syncthing is unavailable.").assertIsDisplayed()
         composeRule.onNodeWithText("Workspace").performClick()
         composeRule.onNodeWithText("Mobile workspace project").assertIsDisplayed()
-        assertEquals(1, syncthingLoads)
+        composeRule.runOnIdle {
+            assertTrue(activeStates.contains(true))
+            assertTrue(activeStates.contains(false))
+        }
     }
 
     @Test
@@ -254,8 +260,6 @@ class WorkspaceNavigationTest {
             activity = ReadState.Data(listOf(event), now),
             projectOverviews = mapOf(mission.id to ReadState.Data(overview, now)),
             taskDetails = mapOf(task.id to ReadState.Data(task, now)),
-            cron = ReadState.Data(CronResponse(), now),
-            syncthing = ReadState.Data(SyncthingSnapshot(available = true), now),
         )
     }
 }

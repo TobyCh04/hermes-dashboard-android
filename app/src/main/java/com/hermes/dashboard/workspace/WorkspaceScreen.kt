@@ -37,6 +37,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.hermes.dashboard.cron.CronScreen
+import com.hermes.dashboard.cron.CronSnapshot
+import com.hermes.dashboard.monitoring.MonitorUiState
+import com.hermes.dashboard.syncthing.SyncthingScreen
+import com.hermes.dashboard.syncthing.SyncthingSnapshot
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -61,10 +66,10 @@ data class WorkspaceActions(
     val refreshProjectOverview: (String) -> Unit = {},
     val loadTask: (String) -> Unit = {},
     val refreshTask: (String) -> Unit = {},
-    val loadCron: () -> Unit = {},
     val refreshCron: () -> Unit = {},
-    val loadSyncthing: () -> Unit = {},
+    val setCronActive: (Boolean) -> Unit = {},
     val refreshSyncthing: () -> Unit = {},
+    val setSyncthingActive: (Boolean) -> Unit = {},
     val loadProjectPlan: (String) -> Unit = {},
     val refreshProjectPlan: (String) -> Unit = {},
     val createTask: (TaskCreateRequest) -> Unit = {},
@@ -94,6 +99,8 @@ private enum class DashboardArea(
 fun WorkspaceDashboard(
     uiState: WorkspaceUiState,
     modifier: Modifier = Modifier,
+    cronState: MonitorUiState<CronSnapshot> = MonitorUiState(),
+    syncthingState: MonitorUiState<SyncthingSnapshot> = MonitorUiState(),
     actions: WorkspaceActions = WorkspaceActions(),
 ) {
     val navController = rememberNavController()
@@ -168,6 +175,8 @@ fun WorkspaceDashboard(
                 WorkspaceNavHost(
                     navController = navController,
                     uiState = uiState,
+                    cronState = cronState,
+                    syncthingState = syncthingState,
                     actions = actions,
                     modifier = Modifier
                         .weight(1f)
@@ -234,6 +243,8 @@ private fun navigateToArea(navController: NavHostController, area: DashboardArea
 private fun WorkspaceNavHost(
     navController: NavHostController,
     uiState: WorkspaceUiState,
+    cronState: MonitorUiState<CronSnapshot>,
+    syncthingState: MonitorUiState<SyncthingSnapshot>,
     actions: WorkspaceActions,
     modifier: Modifier = Modifier,
 ) {
@@ -356,12 +367,18 @@ private fun WorkspaceNavHost(
             )
         }
         composable(CRON_ROUTE) {
-            LaunchedEffect(Unit) { actions.loadCron() }
-            CronScreen(state = uiState.cron, onRefresh = actions.refreshCron)
+            CronScreen(
+                state = cronState,
+                onRefresh = actions.refreshCron,
+                onActiveChanged = actions.setCronActive,
+            )
         }
         composable(SYNCTHING_ROUTE) {
-            LaunchedEffect(Unit) { actions.loadSyncthing() }
-            SyncthingScreen(state = uiState.syncthing, onRefresh = actions.refreshSyncthing)
+            SyncthingScreen(
+                state = syncthingState,
+                onRefresh = actions.refreshSyncthing,
+                onActiveChanged = actions.setSyncthingActive,
+            )
         }
     }
 }

@@ -23,8 +23,6 @@ interface WorkspaceRepository {
     suspend fun loadTask(taskId: String): WorkspaceTask
     suspend fun loadActivity(limit: Int = 200): List<ActivityEvent>
     suspend fun loadProjectOverview(missionId: String): ProjectOverview
-    suspend fun loadCron(): CronResponse
-    suspend fun loadSyncthing(): SyncthingSnapshot
 }
 
 fun interface WorkspaceRepositoryFactory {
@@ -63,10 +61,6 @@ class RetrofitWorkspaceRepository @OptIn(ExperimentalSerializationApi::class) co
     override suspend fun loadProjectOverview(missionId: String): ProjectOverview =
         io { api.projectOverview(missionId) }
 
-    override suspend fun loadCron(): CronResponse = io { api.cron() }
-
-    override suspend fun loadSyncthing(): SyncthingSnapshot = io { api.syncthing() }
-
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private interface WorkspaceApi {
@@ -90,12 +84,6 @@ class RetrofitWorkspaceRepository @OptIn(ExperimentalSerializationApi::class) co
 
         @GET(ApiContract.ControlPlane.PROJECT_OVERVIEW)
         suspend fun projectOverview(@Path("mission_id") missionId: String): ProjectOverview
-
-        @GET(ApiContract.Monitoring.CRON)
-        suspend fun cron(): CronResponse
-
-        @GET(ApiContract.Monitoring.SYNCTHING)
-        suspend fun syncthing(): SyncthingSnapshot
     }
 }
 

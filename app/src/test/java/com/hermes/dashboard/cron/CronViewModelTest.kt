@@ -1,0 +1,139 @@
+package com.hermes.dashboard.cron
+
+import com.hermes.dashboard.MainDispatcherRule
+import com.hermes.dashboard.monitoring.MonitorErrorKind
+import com.hermes.dashboard.settings.EndpointStore
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CronViewModelTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun failedRefreshKeepsTheLastSnapshotAndMarksItStale() = runTest {
+        var now = 1_000L
+        val repository = FakeCronRepository(CronSnapshot(jobs = listOf(CronJob(name = "Briefing"))))
+        val viewModel = CronViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = CronRepositoryFactory { repository },
+            nowMillis = { now },
+            pollIntervalMillis = 30_000L,
+        )
+        advanceUntilIdle()
+
+        viewModel.refresh()
+        advanceUntilIdle()
+        repository.failure = IOException("Tailnet unavailable")
+        now += 60_000L
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("Briefing", state.snapshot?.jobs?.single()?.name)
+        assertEquals(MonitorErrorKind.OFFLINE, state.error?.kind)
+        assertNotNull(state.lastUpdatedMillis)
+        assertFalse(state.refreshing)
+        assertTrue(state.isStale(nowMillis = now, staleAfterMillis = 30_000L))
+    }
+
+    @Test
+    fun pollingRunsOnlyWhileTheMonitorIsActive() = runTest {
+        val repository = FakeCronRepository(CronSnapshot())
+        val viewModel = CronViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = CronRepositoryFactory { repository },
+            pollIntervalMillis = 1_000L,
+        )
+        advanceUntilIdle()
+
+        viewModel.setActive(true)
+        runCurrent()
+        assertEquals(1, repository.calls)
+
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(2, repository.calls)
+
+        viewModel.setActive(false)
+        runCurrent()
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertEquals(2, repository.calls)
+    }
+
+    @Test
+    fun endpointChangeCanLoadImmediatelyWhileTheOldRequestFinishes() = runTest {
+        val oldRequestStarted = CompletableDeferred<Unit>()
+        val releaseOldRequest = CompletableDeferred<Unit>()
+        val oldRepository = object : CronRepository {
+            override suspend fun load(): CronSnapshot {
+                oldRequestStarted.complete(Unit)
+                withContext(NonCancellable) { releaseOldRequest.await() }
+                return CronSnapshot(jobs = listOf(CronJob(name = "Old")))
+            }
+        }
+        val newRepository = FakeCronRepository(
+            CronSnapshot(jobs = listOf(CronJob(name = "New"))),
+        )
+        val endpointStore = FakeEndpointStore("https://old.example.ts.net")
+        val viewModel = CronViewModel(
+            endpointStore = endpointStore,
+            repositoryFactory = CronRepositoryFactory { origin ->
+                if (origin.contains("old")) oldRepository else newRepository
+            },
+        )
+        advanceUntilIdle()
+
+        viewModel.refresh()
+        runCurrent()
+        assertTrue(oldRequestStarted.isCompleted)
+
+        endpointStore.save("https://new.example.ts.net")
+        runCurrent()
+        viewModel.refresh()
+        runCurrent()
+
+        assertEquals("New", viewModel.uiState.value.snapshot?.jobs?.single()?.name)
+
+        releaseOldRequest.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("New", viewModel.uiState.value.snapshot?.jobs?.single()?.name)
+    }
+}
+
+private class FakeCronRepository(private val response: CronSnapshot) : CronRepository {
+    var calls = 0
+    var failure: Throwable? = null
+
+    override suspend fun load(): CronSnapshot {
+        calls += 1
+        failure?.let { throw it }
+        return response
+    }
+}
+
+private class FakeEndpointStore(initialOrigin: String?) : EndpointStore {
+    private val mutableEndpoint = MutableStateFlow(initialOrigin)
+    override val endpoint: Flow<String?> = mutableEndpoint
+
+    override suspend fun save(origin: String) {
+        mutableEndpoint.value = origin
+    }
+}

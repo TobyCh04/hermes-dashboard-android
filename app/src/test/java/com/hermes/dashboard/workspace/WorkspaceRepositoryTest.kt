@@ -72,29 +72,6 @@ class WorkspaceRepositoryTest {
     }
 
     @Test
-    fun cronAndSyncthingUseIndependentReads() = runTest {
-        val server = MockWebServer()
-        server.enqueue(jsonResponse(CRON_JSON))
-        server.enqueue(jsonResponse(SYNCTHING_JSON))
-        server.start()
-
-        try {
-            val repository = RetrofitWorkspaceRepository(origin(server))
-
-            val cron = repository.loadCron()
-            val syncthing = repository.loadSyncthing()
-
-            assertEquals("Morning briefing", cron.jobs.single().name)
-            assertTrue(syncthing.available)
-            assertEquals("Workspace", syncthing.folders.single().label)
-            assertEquals("/api/cron", server.takeRequest().path)
-            assertEquals("/api/syncthing", server.takeRequest().path)
-        } finally {
-            server.shutdown()
-        }
-    }
-
-    @Test
     fun artifactDownloadResolverAcceptsOnlySameOriginServerUrls() {
         val origin = "https://coordinator.example.ts.net"
 
@@ -293,14 +270,6 @@ class WorkspaceRepositoryTest {
               "pending":{"clarification":[],"review":[],"total":0},
               "timeline":[{"id":"evt_1","task_id":"task_1","worker_id":"worker_1","event_type":"task completed","message":"Task finished","data":{"status":"review"},"created_at":"2026-08-04T11:00:00Z","task_title":"Build workspace","task_status":"review","worker_name":"Coordinator"}]
             }
-        """.trimIndent()
-
-        private val CRON_JSON = """
-            {"source":"hermes","jobs":[{"name":"Morning briefing","schedule":{"kind":"cron","expr":"30 6 * * *","display":"Daily at 06:30"},"status":"scheduled","last_run_at":"2026-08-03T22:30:00Z","next_run_at":"2026-08-04T22:30:00Z","command":"briefing.py"}]}
-        """.trimIndent()
-
-        private val SYNCTHING_JSON = """
-            {"available":true,"local":{"uptime":3600,"alloc":1,"sys":2},"transfer":{"in_bytes_total":100,"out_bytes_total":200},"devices":[],"folders":[{"id":"workspace","label":"Workspace","path":"C:/coordinator/workspace","paused":false,"state":"idle","need_files":0,"need_bytes":0,"global_files":42}]}
         """.trimIndent()
     }
 }

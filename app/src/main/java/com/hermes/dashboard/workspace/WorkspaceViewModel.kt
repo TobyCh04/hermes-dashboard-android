@@ -41,8 +41,6 @@ enum class ReadSource(val label: String) {
     ACTIVITY("activity"),
     PROJECT_OVERVIEW("project timeline"),
     PROJECT_PLAN("project plan"),
-    CRON("Cron"),
-    SYNCTHING("Syncthing"),
 }
 
 data class ReadIssue(
@@ -95,8 +93,6 @@ data class WorkspaceUiState(
     val projectOverviews: Map<String, ReadState<ProjectOverview>> = emptyMap(),
     val taskDetails: Map<String, ReadState<WorkspaceTask>> = emptyMap(),
     val projectPlans: Map<String, ReadState<ProjectPlanResponse>> = emptyMap(),
-    val cron: ReadState<CronResponse> = ReadState.NotRequested,
-    val syncthing: ReadState<SyncthingSnapshot> = ReadState.NotRequested,
     val mutation: MutationUiState = MutationUiState(),
 ) {
     val hasPartialData: Boolean
@@ -232,38 +228,6 @@ class WorkspaceViewModel(
         val generation = repositoryGeneration
         if (!force && mutableUiState.value.projectOverviews[missionId] is ReadState.Data) return
         viewModelScope.launch { readProjectOverview(activeRepository, generation, missionId) }
-    }
-
-    fun loadCron(force: Boolean = false) {
-        val activeRepository = repository ?: return
-        val generation = repositoryGeneration
-        if (!force && mutableUiState.value.cron is ReadState.Data) return
-        viewModelScope.launch {
-            read(
-                activeRepository = activeRepository,
-                generation = generation,
-                source = ReadSource.CRON,
-                current = { mutableUiState.value.cron },
-                updateState = { next -> mutableUiState.update { it.copy(cron = next) } },
-                loader = activeRepository::loadCron,
-            )
-        }
-    }
-
-    fun loadSyncthing(force: Boolean = false) {
-        val activeRepository = repository ?: return
-        val generation = repositoryGeneration
-        if (!force && mutableUiState.value.syncthing is ReadState.Data) return
-        viewModelScope.launch {
-            read(
-                activeRepository = activeRepository,
-                generation = generation,
-                source = ReadSource.SYNCTHING,
-                current = { mutableUiState.value.syncthing },
-                updateState = { next -> mutableUiState.update { it.copy(syncthing = next) } },
-                loader = activeRepository::loadSyncthing,
-            )
-        }
     }
 
     fun clearMutationMessage() {

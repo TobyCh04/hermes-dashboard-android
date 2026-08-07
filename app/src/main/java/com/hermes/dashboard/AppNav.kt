@@ -9,8 +9,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.hermes.dashboard.cron.CronViewModel
+import com.hermes.dashboard.cron.CronViewModelFactory
 import com.hermes.dashboard.settings.EndpointSettingsScreen
 import com.hermes.dashboard.settings.EndpointSettingsViewModel
+import com.hermes.dashboard.syncthing.SyncthingViewModel
+import com.hermes.dashboard.syncthing.SyncthingViewModelFactory
 import com.hermes.dashboard.workspace.WorkspaceActions
 import com.hermes.dashboard.workspace.WorkspaceDashboard
 import com.hermes.dashboard.workspace.WorkspaceViewModel
@@ -55,9 +59,25 @@ fun AppNav(container: AppContainer) {
                 ),
             )
             val uiState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
+            val cronViewModel: CronViewModel = viewModel(
+                factory = CronViewModelFactory(
+                    endpointStore = container.endpointStore,
+                    repositoryFactory = container.cronRepositoryFactory,
+                ),
+            )
+            val cronState by cronViewModel.uiState.collectAsStateWithLifecycle()
+            val syncthingViewModel: SyncthingViewModel = viewModel(
+                factory = SyncthingViewModelFactory(
+                    endpointStore = container.endpointStore,
+                    repositoryFactory = container.syncthingRepositoryFactory,
+                ),
+            )
+            val syncthingState by syncthingViewModel.uiState.collectAsStateWithLifecycle()
 
             WorkspaceDashboard(
                 uiState = uiState,
+                cronState = cronState,
+                syncthingState = syncthingState,
                 actions = WorkspaceActions(
                     refreshWorkspace = workspaceViewModel::refreshWorkspace,
                     refreshProjects = workspaceViewModel::refreshProjects,
@@ -70,10 +90,10 @@ fun AppNav(container: AppContainer) {
                     },
                     loadTask = workspaceViewModel::loadTask,
                     refreshTask = { taskId -> workspaceViewModel.loadTask(taskId, force = true) },
-                    loadCron = workspaceViewModel::loadCron,
-                    refreshCron = { workspaceViewModel.loadCron(force = true) },
-                    loadSyncthing = workspaceViewModel::loadSyncthing,
-                    refreshSyncthing = { workspaceViewModel.loadSyncthing(force = true) },
+                    refreshCron = cronViewModel::refresh,
+                    setCronActive = cronViewModel::setActive,
+                    refreshSyncthing = syncthingViewModel::refresh,
+                    setSyncthingActive = syncthingViewModel::setActive,
                     loadProjectPlan = workspaceViewModel::loadProjectPlan,
                     refreshProjectPlan = { projectId ->
                         workspaceViewModel.loadProjectPlan(projectId, force = true)

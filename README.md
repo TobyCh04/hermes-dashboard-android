@@ -2,7 +2,7 @@
 
 Native Android access client for the Hermes Dashboard control plane.
 
-T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows on top of that shell. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
+T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
 
 ## Repository boundary
 
@@ -64,15 +64,17 @@ Human mutations must render `409` stale/lifecycle conflicts and refetch current 
 - There is no authentication screen. Tailscale membership, Tailnet ACLs, and the coordinator firewall remain the access boundary.
 - Workspace is opened explicitly after an origin has been saved. There is still no system telemetry, process list, session browser, general Hermes settings, remote shell, or Android-specific backend.
 
-## Read-only Workspace scope (T11.3)
+## Workspace and monitoring scope (T11.3–T11.5)
 
 - The Workspace project grid links to a mission board with project health, workers, execution activity, task filters, and task cards.
 - Task detail provides read-only overview, verification/evidence, artifact download availability, and activity views. Coordinator filesystem paths remain opaque; only reduced repository labels are shown and URI-only artifacts are not treated as device files.
-- Tasks requiring a review or clarification appear in a full-screen approval inbox, but this milestone intentionally provides no approve, reject, retry, pause, resume, edit, or clarification-answer action.
-- Cron and Syncthing are independent read surfaces. A failure in either one does not replace a valid Workspace snapshot.
+- Tasks requiring a review or clarification appear in a full-screen approval inbox. Guarded human actions remain server-authoritative; the Cron and Syncthing monitors add no service-control or remote-shell actions.
+- Cron shows schedule, enabled state, next/last run, and the latest result or error summary. Syncthing shows daemon availability, device connectivity, folder state/progress, last sync, and folder/service errors.
+- Cron and Syncthing use separate repositories and ViewModels created from the same saved Tailnet origin. A failure in either monitor does not replace the other monitor or a valid Workspace snapshot.
+- The visible Cron screen polls every 30 seconds and Syncthing every 15 seconds. Navigation and app lifecycle events stop their polling when the screen is hidden or the app is backgrounded.
 - Projects, missions, tasks, and workers load independently. Successful snapshots stay visible with age and stale/error labels when a refresh fails; there is no Room snapshot cache yet.
 - Compact widths use bottom navigation and card/list layouts. Wider K Pad-class widths use a navigation rail while retaining the same mobile information architecture rather than rendering desktop tables.
-- The Android repository defines GET-only Workspace clients. It does not call any task, mission, project-plan, worker, verification, or artifact mutation route.
+- Monitor repositories are GET-only. Supported human Workspace mutations use the frozen control-plane contract; Android still never calls worker registration, lease, verification-submission, or arbitrary service-control routes.
 
 ## Build and test
 
@@ -94,7 +96,7 @@ The value is embedded in that local APK as the initial endpoint-field value.
 The endpoint remains editable in the app, and a previously saved endpoint
 takes precedence. `local.properties` is ignored by this repository.
 
-The instrumented suite verifies launch navigation, Room persistence, phone Workspace navigation, independent error rendering, and the adaptive K Pad navigation rail. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
+The instrumented suite verifies launch navigation, Room persistence, phone Workspace navigation, monitor content/error rendering, lifecycle-aware polling activation, independent error rendering, and the adaptive K Pad navigation rail. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
 
 ```bash
 ./gradlew connectedDebugAndroidTest \

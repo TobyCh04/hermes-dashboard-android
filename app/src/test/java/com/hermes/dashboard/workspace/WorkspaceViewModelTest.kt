@@ -68,23 +68,6 @@ class WorkspaceViewModelTest {
     }
 
     @Test
-    fun syncthingFailureDoesNotBlankWorkspaceData() = runTest {
-        val repository = FakeWorkspaceRepository().apply {
-            projectsResult = { ProjectsResponse(projects = listOf(project())) }
-            syncthingResult = { throw IOException("Syncthing unavailable") }
-        }
-        val viewModel = createViewModel(repository)
-        advanceUntilIdle()
-
-        viewModel.loadSyncthing()
-        advanceUntilIdle()
-
-        assertTrue(viewModel.uiState.value.syncthing is ReadState.Error)
-        val projects = viewModel.uiState.value.projects as ReadState.Data
-        assertEquals("project_1", projects.value.projects.single().id)
-    }
-
-    @Test
     fun taskSelectionLoadsDetailAndFiltersGlobalActivityClientSide() = runTest {
         val repository = FakeWorkspaceRepository().apply {
             tasksResult = { listOf(task()) }
@@ -263,8 +246,6 @@ private class FakeWorkspaceRepository : WorkspaceRepository {
     var projectOverviewResult: suspend (String) -> ProjectOverview = { missionId ->
         ProjectOverview(missionId = missionId)
     }
-    var cronResult: suspend () -> CronResponse = { CronResponse() }
-    var syncthingResult: suspend () -> SyncthingSnapshot = { SyncthingSnapshot() }
 
     var activityCalls = 0
     val overviewCalls = mutableListOf<String>()
@@ -284,7 +265,4 @@ private class FakeWorkspaceRepository : WorkspaceRepository {
         overviewCalls += missionId
         return projectOverviewResult(missionId)
     }
-
-    override suspend fun loadCron(): CronResponse = cronResult()
-    override suspend fun loadSyncthing(): SyncthingSnapshot = syncthingResult()
 }
