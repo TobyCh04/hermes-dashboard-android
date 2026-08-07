@@ -2,6 +2,8 @@ package com.hermes.dashboard.monitoring
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hermes.dashboard.data.CachedSnapshot
+import com.hermes.dashboard.data.SnapshotSource
 import com.hermes.dashboard.settings.EndpointStore
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -37,6 +39,7 @@ data class MonitorUiState<T>(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val lastUpdatedMillis: Long? = null,
+    val source: SnapshotSource? = null,
     val error: MonitorError? = null,
 ) {
     fun isStale(nowMillis: Long, staleAfterMillis: Long): Boolean {
@@ -51,6 +54,8 @@ abstract class EndpointPollingViewModel<T, R>(
     private val monitorLabel: String,
     private val pollIntervalMillis: Long,
     private val nowMillis: () -> Long,
+    private val cacheReader: suspend (String) -> CachedSnapshot<T>? = { null },
+    private val cacheWriter: suspend (String, T, Long) -> Unit = { _, _, _ -> },
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow(MonitorUiState<T>())
     val uiState: StateFlow<MonitorUiState<T>> = mutableUiState.asStateFlow()
@@ -58,6 +63,7 @@ abstract class EndpointPollingViewModel<T, R>(
     private val activeReadGenerations = mutableSetOf<Long>()
     private var repository: R? = null
     private var repositoryGeneration = 0L
+    private var repositoryOrigin: String? = null
     private var monitorActive = false
     private var pollingJob: Job? = null
 
@@ -69,8 +75,21 @@ abstract class EndpointPollingViewModel<T, R>(
                 pollingJob = null
 
                 val origin = savedOrigin?.trim()?.takeIf(String::isNotEmpty)
+                repositoryOrigin = origin
                 repository = origin?.let(repositoryFactory)
                 mutableUiState.value = MonitorUiState(endpointConfigured = origin != null)
+
+                if (origin != null) {
+                    val cached = readCached(origin)
+                    if (cached != null && generationIsCurrent(repositoryGeneration, origin)) {
+                        mutableUiState.value = MonitorUiState(
+                            endpointConfigured = true,
+                            snapshot = cached.value,
+                            lastUpdatedMillis = cached.cachedAtMillis,
+                            source = SnapshotSource.CACHE,
+                        )
+                    }
+                }
 
                 if (monitorActive) startPolling()
             }
@@ -79,8 +98,9 @@ abstract class EndpointPollingViewModel<T, R>(
 
     fun refresh() {
         val activeRepository = repository ?: return
+        val activeOrigin = repositoryOrigin ?: return
         val generation = repositoryGeneration
-        viewModelScope.launch { readOnce(activeRepository, generation) }
+        viewModelScope.launch { readOnce(activeRepository, activeOrigin, generation) }
     }
 
     fun setActive(active: Boolean) {
@@ -98,21 +118,22 @@ abstract class EndpointPollingViewModel<T, R>(
 
     private fun startPolling() {
         val activeRepository = repository ?: return
+        val activeOrigin = repositoryOrigin ?: return
         if (pollingJob?.isActive == true) return
         val generation = repositoryGeneration
         pollingJob = viewModelScope.launch {
             while (currentCoroutineContext().isActive && monitorActive) {
-                readOnce(activeRepository, generation)
+                readOnce(activeRepository, activeOrigin, generation)
                 delay(pollIntervalMillis)
             }
         }
     }
 
-    private suspend fun readOnce(activeRepository: R, generation: Long) {
-        if (generation != repositoryGeneration || activeRepository !== repository) return
+    private suspend fun readOnce(activeRepository: R, activeOrigin: String, generation: Long) {
+        if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
         if (!activeReadGenerations.add(generation)) return
         try {
-            if (generation != repositoryGeneration || activeRepository !== repository) return
+            if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
             val previous = mutableUiState.value
             mutableUiState.value = previous.copy(
                 loading = previous.snapshot == null,
@@ -122,16 +143,25 @@ abstract class EndpointPollingViewModel<T, R>(
 
             try {
                 val value = load(activeRepository)
-                if (generation != repositoryGeneration || activeRepository !== repository) return
+                if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
+                val capturedAtMillis = nowMillis()
                 mutableUiState.value = MonitorUiState(
                     endpointConfigured = true,
                     snapshot = value,
-                    lastUpdatedMillis = nowMillis(),
+                    lastUpdatedMillis = capturedAtMillis,
+                    source = SnapshotSource.LIVE,
                 )
+                try {
+                    cacheWriter(activeOrigin, value, capturedAtMillis)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // The monitor remains live even if its disposable cache cannot be updated.
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                if (generation != repositoryGeneration || activeRepository !== repository) return
+                if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
                 val latest = mutableUiState.value
                 mutableUiState.value = latest.copy(
                     loading = false,
@@ -143,6 +173,17 @@ abstract class EndpointPollingViewModel<T, R>(
             activeReadGenerations.remove(generation)
         }
     }
+
+    private suspend fun readCached(origin: String): CachedSnapshot<T>? = try {
+        cacheReader(origin)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun generationIsCurrent(generation: Long, origin: String): Boolean =
+        generation == repositoryGeneration && origin == repositoryOrigin
 }
 
 private fun Throwable.toMonitorError(label: String): MonitorError {

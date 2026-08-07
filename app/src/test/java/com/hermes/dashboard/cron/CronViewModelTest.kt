@@ -1,8 +1,14 @@
 package com.hermes.dashboard.cron
 
 import com.hermes.dashboard.MainDispatcherRule
+import com.hermes.dashboard.data.CachedSnapshot
+import com.hermes.dashboard.data.SnapshotCache
+import com.hermes.dashboard.data.SnapshotSource
 import com.hermes.dashboard.monitoring.MonitorErrorKind
 import com.hermes.dashboard.settings.EndpointStore
+import com.hermes.dashboard.syncthing.SyncthingSnapshot
+import com.hermes.dashboard.workspace.ProjectsResponse
+import com.hermes.dashboard.workspace.WorkspaceTask
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -79,6 +85,27 @@ class CronViewModelTest {
     }
 
     @Test
+    fun cachedSnapshotLoadsWithoutStartingBackgroundPolling() = runTest {
+        val repository = FakeCronRepository(CronSnapshot())
+        val cached = CronSnapshot(jobs = listOf(CronJob(name = "Cached briefing")))
+        val viewModel = CronViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = CronRepositoryFactory { repository },
+            nowMillis = { 5_000L },
+            snapshotCache = FakeCronSnapshotCache(CachedSnapshot(cached, 1_000L)),
+        )
+
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("Cached briefing", state.snapshot?.jobs?.single()?.name)
+        assertEquals(1_000L, state.lastUpdatedMillis)
+        assertEquals(SnapshotSource.CACHE, state.source)
+        assertEquals(0, repository.calls)
+        assertTrue(state.isStale(nowMillis = 5_000L, staleAfterMillis = 1_000L))
+    }
+
+    @Test
     fun endpointChangeCanLoadImmediatelyWhileTheOldRequestFinishes() = runTest {
         val oldRequestStarted = CompletableDeferred<Unit>()
         val releaseOldRequest = CompletableDeferred<Unit>()
@@ -136,4 +163,17 @@ private class FakeEndpointStore(initialOrigin: String?) : EndpointStore {
     override suspend fun save(origin: String) {
         mutableEndpoint.value = origin
     }
+}
+
+private class FakeCronSnapshotCache(
+    private val cron: CachedSnapshot<CronSnapshot>?,
+) : SnapshotCache {
+    override suspend fun readProjects(origin: String): CachedSnapshot<ProjectsResponse>? = null
+    override suspend fun writeProjects(origin: String, value: ProjectsResponse, cachedAtMillis: Long) = Unit
+    override suspend fun readTasks(origin: String): CachedSnapshot<List<WorkspaceTask>>? = null
+    override suspend fun writeTasks(origin: String, value: List<WorkspaceTask>, cachedAtMillis: Long) = Unit
+    override suspend fun readCron(origin: String) = cron
+    override suspend fun writeCron(origin: String, value: CronSnapshot, cachedAtMillis: Long) = Unit
+    override suspend fun readSyncthing(origin: String): CachedSnapshot<SyncthingSnapshot>? = null
+    override suspend fun writeSyncthing(origin: String, value: SyncthingSnapshot, cachedAtMillis: Long) = Unit
 }

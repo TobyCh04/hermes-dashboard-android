@@ -53,6 +53,7 @@ fun SyncthingScreen(
             LastUpdatedLabel(
                 state = state,
                 staleAfterMillis = SyncthingViewModel.STALE_AFTER_MILLIS,
+                label = "Syncthing",
             )
         }
 

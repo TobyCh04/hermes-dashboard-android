@@ -39,6 +39,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.hermes.dashboard.cron.CronScreen
 import com.hermes.dashboard.cron.CronSnapshot
+import com.hermes.dashboard.data.snapshotAgeLabel
 import com.hermes.dashboard.monitoring.MonitorUiState
 import com.hermes.dashboard.syncthing.SyncthingScreen
 import com.hermes.dashboard.syncthing.SyncthingSnapshot
@@ -102,6 +103,7 @@ fun WorkspaceDashboard(
     cronState: MonitorUiState<CronSnapshot> = MonitorUiState(),
     syncthingState: MonitorUiState<SyncthingSnapshot> = MonitorUiState(),
     actions: WorkspaceActions = WorkspaceActions(),
+    initialRoute: String = WORKSPACE_ROUTE,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -178,6 +180,7 @@ fun WorkspaceDashboard(
                     cronState = cronState,
                     syncthingState = syncthingState,
                     actions = actions,
+                    initialRoute = initialRoute,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -246,11 +249,12 @@ private fun WorkspaceNavHost(
     cronState: MonitorUiState<CronSnapshot>,
     syncthingState: MonitorUiState<SyncthingSnapshot>,
     actions: WorkspaceActions,
+    initialRoute: String,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
         navController = navController,
-        startDestination = WORKSPACE_ROUTE,
+        startDestination = initialRoute,
         modifier = modifier,
     ) {
         composable(WORKSPACE_ROUTE) {
@@ -486,15 +490,17 @@ internal fun SnapshotFreshness(
     modifier: Modifier = Modifier,
 ) {
     val data = state as? ReadState.Data<*> ?: return
-    val stale = data.isStale(System.currentTimeMillis())
+    val nowMillis = System.currentTimeMillis()
+    val stale = data.isStale(nowMillis)
     Text(
-        text = buildString {
-            append(label)
-            append(" refreshed ")
-            append(formatRefreshAge(data.fetchedAtMillis))
-            if (data.refreshing) append(" • Refreshing")
-            if (stale) append(" • Stale")
-        },
+        text = snapshotAgeLabel(
+            label = label,
+            source = data.source,
+            capturedAtMillis = data.fetchedAtMillis,
+            nowMillis = nowMillis,
+            refreshing = data.refreshing,
+            stale = stale,
+        ),
         modifier = modifier,
         style = MaterialTheme.typography.labelSmall,
         color = if (stale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -533,12 +539,4 @@ internal fun formatTimestamp(value: String?): String {
     }.getOrDefault(value)
 }
 
-internal fun formatRefreshAge(fetchedAtMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
-    val seconds = ((nowMillis - fetchedAtMillis).coerceAtLeast(0L) / 1_000L)
-    return when {
-        seconds < 60 -> "just now"
-        seconds < 3_600 -> "${seconds / 60}m ago"
-        seconds < 86_400 -> "${seconds / 3_600}h ago"
-        else -> "${seconds / 86_400}d ago"
-    }
-}
+

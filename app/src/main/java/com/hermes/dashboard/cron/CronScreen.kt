@@ -49,6 +49,7 @@ fun CronScreen(
             LastUpdatedLabel(
                 state = state,
                 staleAfterMillis = CronViewModel.STALE_AFTER_MILLIS,
+                label = "Cron",
             )
         }
 

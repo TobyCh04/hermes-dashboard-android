@@ -3,6 +3,8 @@ package com.hermes.dashboard.workspace
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.hermes.dashboard.data.SnapshotCache
+import com.hermes.dashboard.data.SnapshotSource
 import com.hermes.dashboard.settings.EndpointStore
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -70,6 +72,7 @@ sealed interface ReadState<out T> {
     data class Data<T>(
         val value: T,
         val fetchedAtMillis: Long,
+        val source: SnapshotSource = SnapshotSource.LIVE,
         val refreshing: Boolean = false,
         val issue: ReadIssue? = null,
     ) : ReadState<T> {
@@ -125,6 +128,7 @@ class WorkspaceViewModel(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val mutationRepositoryFactory: TaskMutationRepositoryFactory? = null,
     private val mutationConnectivity: MutationConnectivity? = null,
+    private val snapshotCache: SnapshotCache = SnapshotCache.None,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow(WorkspaceUiState())
     val uiState: StateFlow<WorkspaceUiState> = mutableUiState.asStateFlow()
@@ -168,6 +172,7 @@ class WorkspaceViewModel(
                             isOnline = mutationConnectivity?.isOnline?.value ?: true,
                         ),
                     )
+                    loadCachedWorkspace(origin, nextRepository, generation)
                     loadInitialWorkspace(nextRepository, generation)
                 }
             }
@@ -383,17 +388,63 @@ class WorkspaceViewModel(
         ).awaitAll()
     }
 
+    private suspend fun loadCachedWorkspace(
+        origin: String,
+        activeRepository: WorkspaceRepository,
+        generation: Long,
+    ) {
+        val cachedProjects = readCache { snapshotCache.readProjects(origin) }
+        if (cachedProjects != null && isCurrentRepository(activeRepository, generation)) {
+            mutableUiState.update { state ->
+                state.copy(
+                    projects = ReadState.Data(
+                        value = cachedProjects.value,
+                        fetchedAtMillis = cachedProjects.cachedAtMillis,
+                        source = SnapshotSource.CACHE,
+                    ),
+                )
+            }
+        }
+
+        val cachedTasks = readCache { snapshotCache.readTasks(origin) }
+        if (cachedTasks != null && isCurrentRepository(activeRepository, generation)) {
+            mutableUiState.update { state ->
+                state.copy(
+                    tasks = ReadState.Data(
+                        value = cachedTasks.value,
+                        fetchedAtMillis = cachedTasks.cachedAtMillis,
+                        source = SnapshotSource.CACHE,
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun <T> readCache(loader: suspend () -> T): T? = try {
+        loader()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    }
+
     private suspend fun readProjects(
         activeRepository: WorkspaceRepository,
         generation: Long,
-    ) = read(
-        activeRepository = activeRepository,
-        generation = generation,
-        source = ReadSource.PROJECTS,
-        current = { mutableUiState.value.projects },
-        updateState = { next -> mutableUiState.update { it.copy(projects = next) } },
-        loader = activeRepository::loadProjects,
-    )
+    ) {
+        val origin = mutableUiState.value.endpointOrigin ?: return
+        read(
+            activeRepository = activeRepository,
+            generation = generation,
+            source = ReadSource.PROJECTS,
+            current = { mutableUiState.value.projects },
+            updateState = { next -> mutableUiState.update { it.copy(projects = next) } },
+            loader = activeRepository::loadProjects,
+            cacheWriter = { value, fetchedAtMillis ->
+                snapshotCache.writeProjects(origin, value, fetchedAtMillis)
+            },
+        )
+    }
 
     private suspend fun readMissions(
         activeRepository: WorkspaceRepository,
@@ -410,14 +461,20 @@ class WorkspaceViewModel(
     private suspend fun readTasks(
         activeRepository: WorkspaceRepository,
         generation: Long,
-    ) = read(
-        activeRepository = activeRepository,
-        generation = generation,
-        source = ReadSource.TASKS,
-        current = { mutableUiState.value.tasks },
-        updateState = { next -> mutableUiState.update { it.copy(tasks = next) } },
-        loader = activeRepository::loadTasks,
-    )
+    ) {
+        val origin = mutableUiState.value.endpointOrigin ?: return
+        read(
+            activeRepository = activeRepository,
+            generation = generation,
+            source = ReadSource.TASKS,
+            current = { mutableUiState.value.tasks },
+            updateState = { next -> mutableUiState.update { it.copy(tasks = next) } },
+            loader = activeRepository::loadTasks,
+            cacheWriter = { value, fetchedAtMillis ->
+                snapshotCache.writeTasks(origin, value, fetchedAtMillis)
+            },
+        )
+    }
 
     private suspend fun readWorkers(
         activeRepository: WorkspaceRepository,
@@ -484,6 +541,7 @@ class WorkspaceViewModel(
         current: () -> ReadState<T>,
         updateState: (ReadState<T>) -> Unit,
         loader: suspend () -> T,
+        cacheWriter: (suspend (T, Long) -> Unit)? = null,
     ) {
         if (!isCurrentRepository(activeRepository, generation)) return
         val previous = current()
@@ -501,7 +559,21 @@ class WorkspaceViewModel(
         try {
             val value = loader()
             if (!isCurrentRepository(activeRepository, generation)) return
-            updateState(ReadState.Data(value = value, fetchedAtMillis = nowMillis()))
+            val fetchedAtMillis = nowMillis()
+            updateState(
+                ReadState.Data(
+                    value = value,
+                    fetchedAtMillis = fetchedAtMillis,
+                    source = SnapshotSource.LIVE,
+                ),
+            )
+            try {
+                cacheWriter?.invoke(value, fetchedAtMillis)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // A disposable cache failure must never hide a valid live response.
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -642,6 +714,7 @@ class WorkspaceViewModelFactory(
     private val repositoryFactory: WorkspaceRepositoryFactory,
     private val mutationRepositoryFactory: TaskMutationRepositoryFactory? = null,
     private val mutationConnectivity: MutationConnectivity? = null,
+    private val snapshotCache: SnapshotCache = SnapshotCache.None,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -651,6 +724,7 @@ class WorkspaceViewModelFactory(
             repositoryFactory = repositoryFactory,
             mutationRepositoryFactory = mutationRepositoryFactory,
             mutationConnectivity = mutationConnectivity,
+            snapshotCache = snapshotCache,
         ) as T
     }
 }

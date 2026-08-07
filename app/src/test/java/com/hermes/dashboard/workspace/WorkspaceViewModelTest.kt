@@ -1,7 +1,12 @@
 package com.hermes.dashboard.workspace
 
 import com.hermes.dashboard.MainDispatcherRule
+import com.hermes.dashboard.cron.CronSnapshot
+import com.hermes.dashboard.data.CachedSnapshot
+import com.hermes.dashboard.data.SnapshotCache
+import com.hermes.dashboard.data.SnapshotSource
 import com.hermes.dashboard.settings.EndpointStore
+import com.hermes.dashboard.syncthing.SyncthingSnapshot
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -65,6 +70,50 @@ class WorkspaceViewModelTest {
         assertEquals(ReadIssueKind.OFFLINE, projects.issue?.kind)
         assertFalse(projects.refreshing)
         assertTrue(projects.isStale(now))
+    }
+
+    @Test
+    fun cachedProjectsAndTasksRemainVisibleWhenInitialLiveReadsFail() = runTest {
+        val repository = FakeWorkspaceRepository().apply {
+            projectsResult = { throw IOException("network down") }
+            tasksResult = { throw IOException("network down") }
+        }
+        val cache = FakeSnapshotCache(
+            projects = CachedSnapshot(
+                ProjectsResponse(projects = listOf(project(name = "Cached project"))),
+                cachedAtMillis = 1_000L,
+            ),
+            tasks = CachedSnapshot(
+                listOf(task(status = "review")),
+                cachedAtMillis = 2_000L,
+            ),
+        )
+        val connectivity = object : MutationConnectivity {
+            override val isOnline = MutableStateFlow(false)
+        }
+        val viewModel = WorkspaceViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = WorkspaceRepositoryFactory { repository },
+            nowMillis = { 5_000L },
+            mutationConnectivity = connectivity,
+            snapshotCache = cache,
+        )
+
+        advanceUntilIdle()
+
+        val projects = viewModel.uiState.value.projects as ReadState.Data
+        val tasks = viewModel.uiState.value.tasks as ReadState.Data
+        assertEquals("Cached project", projects.value.projects.single().name)
+        assertEquals(1_000L, projects.fetchedAtMillis)
+        assertEquals(SnapshotSource.CACHE, projects.source)
+        assertEquals(ReadIssueKind.OFFLINE, projects.issue?.kind)
+        assertEquals("task_1", tasks.value.single().id)
+        assertEquals(2_000L, tasks.fetchedAtMillis)
+        assertEquals(SnapshotSource.CACHE, tasks.source)
+        assertEquals(ReadIssueKind.OFFLINE, tasks.issue?.kind)
+        assertFalse(viewModel.uiState.value.mutation.isOnline)
+        assertEquals(1, repository.projectCalls)
+        assertEquals(1, repository.taskCalls)
     }
 
     @Test
@@ -248,11 +297,19 @@ private class FakeWorkspaceRepository : WorkspaceRepository {
     }
 
     var activityCalls = 0
+    var projectCalls = 0
+    var taskCalls = 0
     val overviewCalls = mutableListOf<String>()
 
-    override suspend fun loadProjects(): ProjectsResponse = projectsResult()
+    override suspend fun loadProjects(): ProjectsResponse {
+        projectCalls += 1
+        return projectsResult()
+    }
     override suspend fun loadMissions(): List<Mission> = missionsResult()
-    override suspend fun loadTasks(): List<WorkspaceTask> = tasksResult()
+    override suspend fun loadTasks(): List<WorkspaceTask> {
+        taskCalls += 1
+        return tasksResult()
+    }
     override suspend fun loadWorkers(): List<Worker> = workersResult()
     override suspend fun loadTask(taskId: String): WorkspaceTask = taskDetailResult(taskId)
 
@@ -265,4 +322,18 @@ private class FakeWorkspaceRepository : WorkspaceRepository {
         overviewCalls += missionId
         return projectOverviewResult(missionId)
     }
+}
+
+private class FakeSnapshotCache(
+    private val projects: CachedSnapshot<ProjectsResponse>? = null,
+    private val tasks: CachedSnapshot<List<WorkspaceTask>>? = null,
+) : SnapshotCache {
+    override suspend fun readProjects(origin: String) = projects
+    override suspend fun writeProjects(origin: String, value: ProjectsResponse, cachedAtMillis: Long) = Unit
+    override suspend fun readTasks(origin: String) = tasks
+    override suspend fun writeTasks(origin: String, value: List<WorkspaceTask>, cachedAtMillis: Long) = Unit
+    override suspend fun readCron(origin: String): CachedSnapshot<CronSnapshot>? = null
+    override suspend fun writeCron(origin: String, value: CronSnapshot, cachedAtMillis: Long) = Unit
+    override suspend fun readSyncthing(origin: String): CachedSnapshot<SyncthingSnapshot>? = null
+    override suspend fun writeSyncthing(origin: String, value: SyncthingSnapshot, cachedAtMillis: Long) = Unit
 }

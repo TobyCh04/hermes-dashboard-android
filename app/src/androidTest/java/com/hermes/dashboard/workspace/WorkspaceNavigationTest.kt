@@ -23,6 +23,7 @@ import com.hermes.dashboard.AppTheme
 import com.hermes.dashboard.monitoring.MonitorError
 import com.hermes.dashboard.monitoring.MonitorErrorKind
 import com.hermes.dashboard.monitoring.MonitorUiState
+import com.hermes.dashboard.navigation.DeepLinks
 import com.hermes.dashboard.syncthing.SyncthingSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -95,6 +96,46 @@ class WorkspaceNavigationTest {
         composeRule.onNodeWithTag("approval_inbox_screen").assertIsDisplayed()
         composeRule.onNodeWithText("Build workspace reads").assertIsDisplayed()
         composeRule.onNodeWithText("Read only").assertIsDisplayed()
+    }
+
+    @Test
+    fun projectDeepLinkOpensTheMatchingProjectRoute() {
+        composeRule.setContent {
+            AppTheme {
+                Box(Modifier.width(400.dp).height(900.dp)) {
+                    WorkspaceDashboard(
+                        uiState = populatedState(),
+                        initialRoute = DeepLinks.workspaceRoute(
+                            projectId = "project_1",
+                            taskId = null,
+                        ),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("mission_board_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Mobile workspace project").assertIsDisplayed()
+    }
+
+    @Test
+    fun taskDeepLinkOpensTheMatchingTaskRoute() {
+        composeRule.setContent {
+            AppTheme {
+                Box(Modifier.width(400.dp).height(900.dp)) {
+                    WorkspaceDashboard(
+                        uiState = populatedState(),
+                        initialRoute = DeepLinks.workspaceRoute(
+                            projectId = null,
+                            taskId = "task_1",
+                        ),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("task_detail_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Build workspace reads").assertIsDisplayed()
     }
 
     @Test

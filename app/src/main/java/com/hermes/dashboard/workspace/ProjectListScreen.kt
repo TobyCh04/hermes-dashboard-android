@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.data.snapshotAgeLabel
 
 @Composable
 fun ProjectListScreen(
@@ -144,13 +145,21 @@ private fun WorkspaceNotice(title: String, detail: String) {
 
 private fun projectTimestampLabel(state: ReadState<ProjectsResponse>): String = when (state) {
     is ReadState.Data -> buildString {
-        append("Refreshed ")
-        append(formatRefreshAge(state.fetchedAtMillis))
+        val nowMillis = System.currentTimeMillis()
+        append(
+            snapshotAgeLabel(
+                label = "Projects",
+                source = state.source,
+                capturedAtMillis = state.fetchedAtMillis,
+                nowMillis = nowMillis,
+                refreshing = state.refreshing,
+                stale = state.isStale(nowMillis),
+            ),
+        )
         state.value.updatedAt?.let {
             append(" • Server ")
             append(formatTimestamp(it))
         }
-        if (state.isStale(System.currentTimeMillis())) append(" • Stale")
     }
 
     ReadState.Loading -> "Refreshing project status"

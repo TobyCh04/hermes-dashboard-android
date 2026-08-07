@@ -1,16 +1,22 @@
 package com.hermes.dashboard
 
+import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.navDeepLink
 import com.hermes.dashboard.cron.CronViewModel
 import com.hermes.dashboard.cron.CronViewModelFactory
+import com.hermes.dashboard.navigation.DeepLinks
 import com.hermes.dashboard.settings.EndpointSettingsScreen
 import com.hermes.dashboard.settings.EndpointSettingsViewModel
 import com.hermes.dashboard.syncthing.SyncthingViewModel
@@ -21,11 +27,15 @@ import com.hermes.dashboard.workspace.WorkspaceViewModel
 import com.hermes.dashboard.workspace.WorkspaceViewModelFactory
 
 private const val ENDPOINT_SETTINGS_ROUTE = "endpoint-settings"
-private const val DASHBOARD_ROUTE = "dashboard"
+private const val DASHBOARD_ROUTE = DeepLinks.DASHBOARD_DESTINATION
 
 @Composable
-fun AppNav(container: AppContainer) {
+fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
     val navController = rememberNavController()
+
+    LaunchedEffect(deepLinkIntent) {
+        deepLinkIntent?.data?.let { navController.handleDeepLink(deepLinkIntent) }
+    }
 
     NavHost(
         navController = navController,
@@ -49,13 +59,36 @@ fun AppNav(container: AppContainer) {
                 },
             )
         }
-        composable(DASHBOARD_ROUTE) {
+        composable(
+            route = DeepLinks.DASHBOARD_ROUTE_PATTERN,
+            arguments = listOf(
+                navArgument("projectId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("taskId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+            deepLinks = listOf(
+                navDeepLink { uriPattern = DeepLinks.PROJECT_URI_PATTERN },
+                navDeepLink { uriPattern = DeepLinks.TASK_URI_PATTERN },
+            ),
+        ) { backStackEntry ->
+            val initialWorkspaceRoute = DeepLinks.workspaceRoute(
+                projectId = backStackEntry.arguments?.getString("projectId"),
+                taskId = backStackEntry.arguments?.getString("taskId"),
+            )
             val workspaceViewModel: WorkspaceViewModel = viewModel(
                 factory = WorkspaceViewModelFactory(
                     endpointStore = container.endpointStore,
                     repositoryFactory = container.workspaceRepositoryFactory,
                     mutationRepositoryFactory = container.taskMutationRepositoryFactory,
                     mutationConnectivity = container.mutationConnectivity,
+                    snapshotCache = container.snapshotCache,
                 ),
             )
             val uiState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
@@ -63,6 +96,7 @@ fun AppNav(container: AppContainer) {
                 factory = CronViewModelFactory(
                     endpointStore = container.endpointStore,
                     repositoryFactory = container.cronRepositoryFactory,
+                    snapshotCache = container.snapshotCache,
                 ),
             )
             val cronState by cronViewModel.uiState.collectAsStateWithLifecycle()
@@ -70,6 +104,7 @@ fun AppNav(container: AppContainer) {
                 factory = SyncthingViewModelFactory(
                     endpointStore = container.endpointStore,
                     repositoryFactory = container.syncthingRepositoryFactory,
+                    snapshotCache = container.snapshotCache,
                 ),
             )
             val syncthingState by syncthingViewModel.uiState.collectAsStateWithLifecycle()
@@ -78,6 +113,7 @@ fun AppNav(container: AppContainer) {
                 uiState = uiState,
                 cronState = cronState,
                 syncthingState = syncthingState,
+                initialRoute = initialWorkspaceRoute,
                 actions = WorkspaceActions(
                     refreshWorkspace = workspaceViewModel::refreshWorkspace,
                     refreshProjects = workspaceViewModel::refreshProjects,

@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.hermes.dashboard.data.SnapshotSource
+import com.hermes.dashboard.data.snapshotAgeLabel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -13,6 +15,7 @@ import kotlin.math.roundToInt
 fun LastUpdatedLabel(
     state: MonitorUiState<*>,
     staleAfterMillis: Long,
+    label: String = "Snapshot",
     modifier: Modifier = Modifier,
     nowMillis: Long = System.currentTimeMillis(),
 ) {
@@ -21,12 +24,14 @@ fun LastUpdatedLabel(
     val label = when {
         updatedAt == null && state.loading -> "Waiting for first update • Loading"
         updatedAt == null -> "Waiting for first update"
-        else -> buildString {
-            append("Updated ")
-            append(formatAge(updatedAt, nowMillis))
-            if (state.refreshing) append(" • Refreshing")
-            if (stale) append(" • Stale")
-        }
+        else -> snapshotAgeLabel(
+            label = label,
+            source = state.source ?: SnapshotSource.LIVE,
+            capturedAtMillis = updatedAt,
+            nowMillis = nowMillis,
+            refreshing = state.refreshing,
+            stale = stale,
+        )
     }
     Text(
         text = label,
@@ -57,12 +62,4 @@ fun formatMonitorBytes(value: Long): String {
     return "$display ${units[unitIndex]}"
 }
 
-private fun formatAge(updatedAtMillis: Long, nowMillis: Long): String {
-    val seconds = ((nowMillis - updatedAtMillis).coerceAtLeast(0L) / 1_000L)
-    return when {
-        seconds < 60 -> "just now"
-        seconds < 3_600 -> "${seconds / 60}m ago"
-        seconds < 86_400 -> "${seconds / 3_600}h ago"
-        else -> "${seconds / 86_400}d ago"
-    }
-}
+
