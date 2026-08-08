@@ -40,6 +40,10 @@ object ApiContract {
 
     object Monitoring {
         const val CRON = "/api/cron"
+        const val CRON_PAUSE = "$CRON/{job_id}/pause"
+        const val CRON_RESUME = "$CRON/{job_id}/resume"
+        const val CRON_TRIGGER = "$CRON/{job_id}/trigger"
+        const val CRON_REMOVE = "$CRON/{job_id}"
         const val SYNCTHING = "/api/syncthing"
     }
 

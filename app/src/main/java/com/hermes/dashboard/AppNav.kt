@@ -100,6 +100,7 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
                 ),
             )
             val cronState by cronViewModel.uiState.collectAsStateWithLifecycle()
+            val cronActionState by cronViewModel.actionState.collectAsStateWithLifecycle()
             val syncthingViewModel: SyncthingViewModel = viewModel(
                 factory = SyncthingViewModelFactory(
                     endpointStore = container.endpointStore,
@@ -112,6 +113,7 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
             WorkspaceDashboard(
                 uiState = uiState,
                 cronState = cronState,
+                cronActionState = cronActionState,
                 syncthingState = syncthingState,
                 initialRoute = initialWorkspaceRoute,
                 actions = WorkspaceActions(
@@ -128,6 +130,10 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
                     refreshTask = { taskId -> workspaceViewModel.loadTask(taskId, force = true) },
                     refreshCron = cronViewModel::refresh,
                     setCronActive = cronViewModel::setActive,
+                    pauseCron = cronViewModel::pause,
+                    resumeCron = cronViewModel::resume,
+                    triggerCron = cronViewModel::trigger,
+                    removeCron = cronViewModel::remove,
                     refreshSyncthing = syncthingViewModel::refresh,
                     setSyncthingActive = syncthingViewModel::setActive,
                     loadProjectPlan = workspaceViewModel::loadProjectPlan,
@@ -135,6 +141,7 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
                         workspaceViewModel.loadProjectPlan(projectId, force = true)
                     },
                     createTask = workspaceViewModel::createTask,
+                    createTaskFromPlan = workspaceViewModel::createTaskFromPlan,
                     updateProjectPlan = workspaceViewModel::updateProjectPlan,
                     pauseTask = workspaceViewModel::pauseTask,
                     updateDependencies = workspaceViewModel::updateDependencies,

@@ -3,6 +3,7 @@ package com.hermes.dashboard.workspace
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Environment
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,7 +21,7 @@ class ArtifactDownloadManager(
             ?: throw IllegalArgumentException("Artifact download URL is not on the configured dashboard origin")
         val metadataName = artifact.metadata["filename"]?.jsonPrimitive?.contentOrNull
         val fileName = safeDownloadName(metadataName ?: "${artifact.id}.artifact")
-        val request = DownloadManager.Request(Uri.parse(url))
+        val request = DownloadManager.Request(url.toUri())
             .setTitle(fileName)
             .setDescription("Hermes task evidence")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

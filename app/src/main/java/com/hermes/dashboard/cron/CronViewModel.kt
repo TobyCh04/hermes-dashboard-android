@@ -1,10 +1,27 @@
 package com.hermes.dashboard.cron
 
+import androidx.lifecycle.viewModelScope
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.hermes.dashboard.data.SnapshotCache
 import com.hermes.dashboard.monitoring.EndpointPollingViewModel
 import com.hermes.dashboard.settings.EndpointStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class CronActionUiState(
+    val inFlightJobId: String? = null,
+    val action: String? = null,
+    val message: String? = null,
+    val error: String? = null,
+) {
+    val isBusy: Boolean
+        get() = inFlightJobId != null
+}
 
 class CronViewModel(
     endpointStore: EndpointStore,
@@ -21,7 +38,62 @@ class CronViewModel(
     cacheReader = snapshotCache::readCron,
     cacheWriter = snapshotCache::writeCron,
 ) {
+    private val mutableActionState = MutableStateFlow(CronActionUiState())
+    val actionState: StateFlow<CronActionUiState> = mutableActionState.asStateFlow()
+
     override suspend fun load(repository: CronRepository): CronSnapshot = repository.load()
+
+    fun pause(job: CronJob) {
+        runAction(job, "pause") { setPaused(jobId(job), paused = true) }
+    }
+
+    fun resume(job: CronJob) {
+        runAction(job, "resume") { setPaused(jobId(job), paused = false) }
+    }
+
+    fun trigger(job: CronJob) {
+        runAction(job, "trigger") { trigger(jobId(job)) }
+    }
+
+    fun remove(job: CronJob) {
+        runAction(job, "remove") { remove(jobId(job)) }
+    }
+
+    private fun runAction(job: CronJob, action: String, block: suspend CronRepository.() -> Any) {
+        val active = activeRepositoryOrNull()
+        val id = jobId(job)
+        if (active == null) {
+            mutableActionState.value = CronActionUiState(error = "Configure a dashboard endpoint first")
+            return
+        }
+        if (mutableActionState.value.isBusy) return
+        mutableActionState.value = CronActionUiState(inFlightJobId = id, action = action)
+        viewModelScope.launch {
+            try {
+                block(active)
+                if (!repositoryIsCurrent(active)) {
+                    mutableActionState.value = CronActionUiState()
+                    return@launch
+                }
+                mutableActionState.value = CronActionUiState(
+                    message = when (action) {
+                        "pause" -> "Cron job paused"
+                        "resume" -> "Cron job resumed"
+                        "trigger" -> "Cron job queued to run"
+                        else -> "Cron job removed"
+                    },
+                )
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (!repositoryIsCurrent(active)) return@launch
+                mutableActionState.value = CronActionUiState(error = error.message ?: "Cron action failed")
+            }
+        }
+    }
+
+    private fun jobId(job: CronJob): String = job.id.ifBlank { job.name }
 
     companion object {
         const val POLL_INTERVAL_MILLIS = 30_000L

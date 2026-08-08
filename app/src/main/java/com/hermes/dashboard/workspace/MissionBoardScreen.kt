@@ -41,6 +41,7 @@ fun MissionBoardScreen(
         StateMessage(
             title = "Project unavailable",
             detail = "This project is no longer in the coordinator projection. Refresh Workspace.",
+            onRetry = onRefresh,
         )
         return
     }
@@ -52,6 +53,7 @@ fun MissionBoardScreen(
     var selectedStatusName by rememberSaveable(project.id) {
         mutableStateOf(TaskStatusFilter.ALL.name)
     }
+    var tasksExpanded by rememberSaveable(project.id) { mutableStateOf(false) }
     val filters = TaskFilterState(
         missionId = selectedMissionId,
         status = TaskStatusFilter.entries.firstOrNull { it.name == selectedStatusName }
@@ -178,12 +180,24 @@ fun MissionBoardScreen(
                         )
                     }
                 } else {
-                    items(filteredTasks, key = WorkspaceTask::id) { task ->
+                    items(
+                        filteredTasks.collapsiblePreview(tasksExpanded, LIST_PREVIEW_COUNT),
+                        key = WorkspaceTask::id,
+                    ) { task ->
                         TaskCard(
                             task = task,
                             missionTitle = task.missionId?.let(missionById::get)?.title,
                             worker = task.assignedWorkerId?.let(workerById::get),
                             onClick = { onOpenTask(task.id) },
+                        )
+                    }
+                    item {
+                        CollapsibleListToggle(
+                            totalCount = filteredTasks.size,
+                            previewCount = LIST_PREVIEW_COUNT,
+                            expanded = tasksExpanded,
+                            onToggle = { tasksExpanded = !tasksExpanded },
+                            tag = "mission_board_tasks_toggle",
                         )
                     }
                 }
@@ -301,7 +315,7 @@ private fun ProjectOverviewSection(
                     )
                     Text("Timeline", style = MaterialTheme.typography.labelLarge)
                     ProjectExecutionTimeline(
-                        events = state.value.timeline.take(20),
+                        events = state.value.timeline,
                         emptyMessage = "No execution events for this mission.",
                     )
                 }

@@ -126,6 +126,57 @@ class TaskMutationRepositoryTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test
+    fun dependencyReplacementUsesPatchAndSendsTheExactRevisionPayload() = runTest {
+        server.enqueue(MockResponse().setBody(taskJson()))
+        repository.updateDependencies(
+            taskId = "task-1",
+            request = TaskDependenciesRequest(
+                dependencies = listOf("task-2", "task-3"),
+                expectedRevision = REVISION_A,
+                idempotencyKey = "android-dependencies-1",
+            ),
+        )
+
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/api/control-plane/tasks/task-1/dependencies", request.path)
+        assertEquals(
+            setOf("dependencies", "expected_revision", "idempotency_key"),
+            Json.parseToJsonElement(request.body.readUtf8()).jsonObject.keys,
+        )
+    }
+
+    @Test
+    fun structuredValidationErrorsRemainMutationHttpExceptions() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(422)
+                .setBody(
+                    """{"detail":[{"loc":["body","title"],"msg":"Field required","type":"missing"}]}""",
+                ),
+        )
+
+        var failure: MutationHttpException? = null
+        try {
+            repository.createTask(
+                TaskCreateRequest(
+                    title = "Validation test",
+                    description = "Validation test",
+                    repository = "C:/repo",
+                    machine = "mini",
+                    idempotencyKey = "android-create-validation-1",
+                ),
+            )
+        } catch (error: MutationHttpException) {
+            failure = error
+        }
+
+        val actualFailure = failure ?: error("Expected a structured validation failure")
+        assertEquals(422, actualFailure.statusCode)
+        assertTrue(actualFailure.message.contains("Field required"))
+    }
+
     private fun taskJson(
         revision: String = REVISION_B,
         status: String = "blocked",

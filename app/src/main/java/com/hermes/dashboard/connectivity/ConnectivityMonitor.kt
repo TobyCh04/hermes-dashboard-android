@@ -16,7 +16,7 @@ data class ConnectivityStatus(
     val isMetered: Boolean,
 ) {
     val canWrite: Boolean
-        get() = hasDefaultNetwork && hasInternetCapability && isValidated
+        get() = hasDefaultNetwork && hasInternetCapability
 }
 
 fun connectivityStatus(

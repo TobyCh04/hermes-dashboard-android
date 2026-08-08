@@ -42,12 +42,21 @@ fun TaskCreateScreen(
     onRefresh: () -> Unit,
     onSubmit: (TaskCreateRequest) -> Unit,
     onTaskCreated: (String) -> Unit,
+    initialTitle: String = "",
+    initialDescription: String = "",
+    fromPlanStepLabel: String? = null,
 ) {
     val projects = projectsState.valueOrNull()?.projects.orEmpty()
     val workers = workersState.valueOrNull().orEmpty()
     val tasks = tasksState.valueOrNull().orEmpty()
-    var draft by remember(initialProject?.id) {
-        mutableStateOf(TaskCreateDraft(projectId = initialProject?.id.orEmpty()))
+    var draft by remember(initialProject?.id, initialTitle, initialDescription) {
+        mutableStateOf(
+            TaskCreateDraft(
+                title = initialTitle,
+                description = initialDescription,
+                projectId = initialProject?.id.orEmpty(),
+            ),
+        )
     }
     var idempotencyKey by remember(initialProject?.id) {
         mutableStateOf(newIdempotencyKey("create-task"))
@@ -75,12 +84,16 @@ fun TaskCreateScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "Create task",
+                    if (fromPlanStepLabel == null) "Create task" else "Create task from plan step",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "The coordinator owns repository paths, worker routing, and the review gate. Android only submits the requested task metadata.",
+                    if (fromPlanStepLabel == null) {
+                        "The coordinator owns repository paths, worker routing, and the review gate. Android only submits the requested task metadata."
+                    } else {
+                        "Linked plan step: $fromPlanStepLabel. Its detailed notes have been copied into the task instructions; edit them if needed before submitting."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -188,9 +201,9 @@ fun TaskCreateScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text("Server routing", style = MaterialTheme.typography.titleMedium)
-                        Text("Repository: ${project.repository.ifBlank { "not set" }}")
+                        Text("Repository: ${coordinatorLabel(project.repository)}")
                         Text("Branch: ${project.branch.ifBlank { "default" }}")
-                        Text("Worktree: ${project.worktree.ifBlank { "default" }}")
+                        Text("Worktree: ${coordinatorLabel(project.worktree)}")
                     }
                 }
             }
@@ -236,6 +249,7 @@ private fun ProjectPicker(
     onSelected: (ProjectSummary) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var projectsExpanded by rememberSaveable { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = { expanded = true },
@@ -252,7 +266,7 @@ private fun ProjectPicker(
             onDismissRequest = { expanded = false },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            projects.forEach { project ->
+            projects.collapsiblePreview(projectsExpanded, LIST_PREVIEW_COUNT).forEach { project ->
                 DropdownMenuItem(
                     text = { Text(project.name) },
                     onClick = {
@@ -261,6 +275,13 @@ private fun ProjectPicker(
                     },
                 )
             }
+            CollapsibleListToggle(
+                totalCount = projects.size,
+                previewCount = LIST_PREVIEW_COUNT,
+                expanded = projectsExpanded,
+                onToggle = { projectsExpanded = !projectsExpanded },
+                tag = "project_picker_toggle",
+            )
         }
     }
     Text("Project", style = MaterialTheme.typography.labelSmall)
@@ -273,6 +294,7 @@ private fun WorkerPicker(
     onSelected: (Worker) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var workersExpanded by rememberSaveable { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = { expanded = true },
@@ -289,7 +311,7 @@ private fun WorkerPicker(
             onDismissRequest = { expanded = false },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            workers.forEach { worker ->
+            workers.collapsiblePreview(workersExpanded, LIST_PREVIEW_COUNT).forEach { worker ->
                 DropdownMenuItem(
                     text = { Text("${worker.name} • ${worker.machine ?: "no machine"}") },
                     onClick = {
@@ -298,6 +320,13 @@ private fun WorkerPicker(
                     },
                 )
             }
+            CollapsibleListToggle(
+                totalCount = workers.size,
+                previewCount = LIST_PREVIEW_COUNT,
+                expanded = workersExpanded,
+                onToggle = { workersExpanded = !workersExpanded },
+                tag = "worker_picker_toggle",
+            )
         }
     }
     Text("Target worker", style = MaterialTheme.typography.labelSmall)
@@ -321,10 +350,20 @@ private fun DependencyPicker(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            tasks
-                .filter { it.id != taskId && it.status != "deleted" }
-                .take(20)
-                .forEach { task ->
+            val dependencyChoices = tasks.unfinishedDependencyCandidates(taskId)
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            val selectedOutsidePreview = selected.any { selectedId ->
+                dependencyChoices.any { it.id == selectedId } &&
+                    dependencyChoices.indexOfFirst { it.id == selectedId } >= DEPENDENCY_PREVIEW_COUNT
+            }
+            val visibleDependencyChoices = if (!expanded && selectedOutsidePreview) {
+                (dependencyChoices.take(DEPENDENCY_PREVIEW_COUNT) +
+                    selected.mapNotNull { id -> dependencyChoices.find { it.id == id } })
+                    .distinctBy(WorkspaceTask::id)
+            } else {
+                dependencyChoices.collapsiblePreview(expanded, DEPENDENCY_PREVIEW_COUNT)
+            }
+            visibleDependencyChoices.forEach { task ->
                     FilterChip(
                         selected = task.id in selected,
                         onClick = {
@@ -342,6 +381,13 @@ private fun DependencyPicker(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            CollapsibleListToggle(
+                totalCount = dependencyChoices.size,
+                previewCount = DEPENDENCY_PREVIEW_COUNT,
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                tag = "dependency_picker_toggle",
+            )
         }
     }
 }

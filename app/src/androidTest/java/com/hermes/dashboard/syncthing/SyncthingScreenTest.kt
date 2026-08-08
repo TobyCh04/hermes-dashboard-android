@@ -1,9 +1,15 @@
 package com.hermes.dashboard.syncthing
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performClick
 import com.hermes.dashboard.AppTheme
 import com.hermes.dashboard.monitoring.MonitorUiState
 import org.junit.Rule
@@ -133,5 +139,35 @@ class SyncthingScreenTest {
         composeRule.onNodeWithText("Availability unknown").assertIsDisplayed()
         composeRule.onNodeWithText("Partial folder").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Sync progress not reported").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun longDeviceListCollapsesAndCanBeExpanded() {
+        composeRule.setContent {
+            AppTheme {
+                SyncthingScreen(
+                    state = MonitorUiState(
+                        endpointConfigured = true,
+                        snapshot = SyncthingSnapshot(
+                            available = true,
+                            devices = (1..12).map { index ->
+                                SyncthingDevice(id = "device-$index", name = "Device $index")
+                            },
+                        ),
+                        lastUpdatedMillis = System.currentTimeMillis(),
+                    ),
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("syncthing_monitor_screen")
+            .performScrollToNode(hasText("Show all (12)"))
+        composeRule.onNodeWithText("Show all (12)").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Device 12").assertCountEquals(0)
+        composeRule.onNodeWithText("Show all (12)").performClick()
+        composeRule.onNodeWithTag("syncthing_monitor_screen")
+            .performScrollToNode(hasText("Device 12"))
+        composeRule.onNodeWithText("Device 12").assertIsDisplayed()
     }
 }

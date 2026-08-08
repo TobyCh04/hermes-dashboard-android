@@ -179,6 +179,8 @@ private fun TaskOverview(
     allTasks: List<WorkspaceTask>,
     onRefresh: () -> Unit,
 ) {
+    var dependenciesExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         task.description?.takeIf { it.isNotBlank() }?.let { description ->
             DetailCard(title = "Instructions") {
@@ -236,12 +238,21 @@ private fun TaskOverview(
                 Text("No dependencies", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 val titles = allTasks.associateBy(WorkspaceTask::id)
-                task.dependencies.forEach { dependencyId ->
+                task.dependencies
+                    .collapsiblePreview(dependenciesExpanded, DEPENDENCY_PREVIEW_COUNT)
+                    .forEach { dependencyId ->
                     Text(
                         text = titles[dependencyId]?.title ?: "Task …${dependencyId.takeLast(8)}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                CollapsibleListToggle(
+                    totalCount = task.dependencies.size,
+                    previewCount = DEPENDENCY_PREVIEW_COUNT,
+                    expanded = dependenciesExpanded,
+                    onToggle = { dependenciesExpanded = !dependenciesExpanded },
+                    tag = "task_dependencies_toggle",
+                )
             }
         }
 
@@ -310,11 +321,6 @@ private fun DetailFact(label: String, value: String, modifier: Modifier = Modifi
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-private fun coordinatorLabel(value: String?): String {
-    if (value.isNullOrBlank()) return "Not set"
-    return value.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
 }
 
 private fun jsonDisplay(value: kotlinx.serialization.json.JsonElement): String =

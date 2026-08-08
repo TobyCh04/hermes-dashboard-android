@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +34,7 @@ private data class ProjectPlanDraft(
     val nextStep: String,
     val deadline: String,
     val category: String,
+    val details: PlanDetails,
 ) {
     companion object {
         fun from(project: ProjectSummary?): ProjectPlanDraft = ProjectPlanDraft(
@@ -43,6 +45,7 @@ private data class ProjectPlanDraft(
             nextStep = project?.nextStep.orEmpty(),
             deadline = project?.deadline.orEmpty(),
             category = project?.category.orEmpty(),
+            details = project?.details.orEmpty(),
         )
     }
 }
@@ -55,9 +58,12 @@ fun ProjectPlanScreen(
     mutation: MutationUiState,
     onRefresh: () -> Unit,
     onSave: (ProjectPlanUpdateRequest) -> Unit,
+    onCreateTaskFromStep: (String, Int) -> Unit = { _, _ -> },
+    onDirtyChanged: (Boolean) -> Unit = {},
 ) {
     val plan = planState.valueOrNull()
     val sourceSha = plan?.sync?.sha256
+    val savedDraft = ProjectPlanDraft.from(plan?.project ?: fallbackProject)
     var draft by remember(projectId) {
         mutableStateOf(ProjectPlanDraft.from(plan?.project ?: fallbackProject))
     }
@@ -73,6 +79,9 @@ fun ProjectPlanScreen(
             idempotencyKey = newIdempotencyKey("project-plan-save")
         }
     }
+    LaunchedEffect(sourceSha, draft) {
+        onDirtyChanged(sourceSha != null && draft != savedDraft)
+    }
 
     val progress = draft.progress.toIntOrNull()
     val validationError = when {
@@ -80,12 +89,23 @@ fun ProjectPlanScreen(
         progress == null || progress !in 0..100 -> "Progress must be an integer from 0 to 100"
         else -> null
     }
+    val cronControlsFeatureComplete = draft.details.hasCompleteCronControlsFeature()
 
     fun updateDraft(next: ProjectPlanDraft) {
         draft = next
         attempted = false
         idempotencyKey = newIdempotencyKey("project-plan-save")
     }
+
+    fun updatePhase(key: String, phase: PlanPhase) {
+        updateDraft(draft.copy(details = draft.details.toMutableMap().apply { put(key, phase) }))
+    }
+
+    fun nextStepId(): Int = draft.details.values
+        .flatMap { it.steps }
+        .maxOfOrNull { it.id }
+        ?.plus(1)
+        ?: 1
 
     LazyColumn(
         modifier = Modifier
@@ -102,7 +122,7 @@ fun ProjectPlanScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "This updates the coordinator-owned project projection and its synchronized .hermes/plans document. It never edits a worker worktree.",
+                    "Plan steps can carry detailed notes. When you create a task from a step, those notes become its instructions and the task link is synchronized back to the coordinator plan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -125,7 +145,7 @@ fun ProjectPlanScreen(
                 planState.issue?.let { issue -> item { IssueBanner(issue) } }
                 item {
                     Text(
-                        "Source: ${planState.value.relativePath ?: planState.value.path ?: "coordinator project plan"} • revision ${sourceSha?.take(12) ?: "missing"}",
+                        "Source: ${planState.value.relativePath ?: "coordinator project plan"} • revision ${sourceSha?.take(12) ?: "missing"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -198,13 +218,82 @@ fun ProjectPlanScreen(
             )
         }
 
+        item {
+            Card(modifier = Modifier.fillMaxWidth().testTag("plan_steps_card")) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Plan steps and linked tasks", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Use notes for the concrete instructions a worker task needs. Cron controls, such as pausing/removing a schedule or manually triggering it, can be captured here as explicit feature steps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (draft.details.isEmpty()) {
+                        Text("No structured phases yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    draft.details.forEach { (phaseKey, phase) ->
+                        PlanPhaseEditor(
+                            phaseKey = phaseKey,
+                            phase = phase,
+                            onPhaseChanged = { updatePhase(phaseKey, it) },
+                            onRemovePhase = {
+                                updateDraft(draft.copy(details = draft.details - phaseKey))
+                            },
+                            onAddStep = {
+                                updatePhase(
+                                    phaseKey,
+                                    phase.copy(
+                                        steps = phase.steps + PlanStep(
+                                            id = nextStepId(),
+                                            name = "New step",
+                                        ),
+                                    ),
+                                )
+                            },
+                            onCreateTask = { step -> onCreateTaskFromStep(phaseKey, step.id) },
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            updateDraft(draft.copy(details = draft.details.withCronControlsFeature()))
+                        },
+                        enabled = !cronControlsFeatureComplete,
+                        modifier = Modifier.fillMaxWidth().testTag("add_cron_controls_feature"),
+                    ) {
+                        Text(
+                            if (cronControlsFeatureComplete) {
+                                "Cron controls feature steps added"
+                            } else {
+                                "Add cron controls feature steps"
+                            },
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val key = nextPhaseKey(draft.details)
+                            updateDraft(
+                                draft.copy(
+                                    details = draft.details + (
+                                        key to PlanPhase(
+                                            status = "pending",
+                                            steps = listOf(PlanStep(nextStepId(), "New step")),
+                                        )
+                                        ),
+                                ),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("add_plan_phase"),
+                    ) { Text("Add phase") }
+                }
+            }
+        }
+
         plan?.markdown?.takeIf { it.isNotBlank() }?.let { markdown ->
             item {
                 DetailCard(title = "Synchronized Markdown preview") {
-                    Text(
-                        markdown.take(12_000),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Text(markdown.take(12_000), style = MaterialTheme.typography.bodySmall)
                     if (markdown.length > 12_000) {
                         Text(
                             "Preview truncated on Android.",
@@ -242,6 +331,7 @@ fun ProjectPlanScreen(
                                 nextStep = draft.nextStep.trim().ifBlank { null },
                                 deadline = draft.deadline.trim().ifBlank { null },
                                 category = draft.category.trim().ifBlank { null },
+                                details = draft.details.toPersisted(),
                                 sourceSha256 = sourceSha,
                                 idempotencyKey = idempotencyKey,
                             ),
@@ -249,15 +339,138 @@ fun ProjectPlanScreen(
                     }
                 },
                 enabled = mutation.isOnline && !mutation.isBusy && sourceSha != null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_project_plan"),
-            ) {
-                Text(if (mutation.isBusy) "Saving…" else "Save project plan")
-            }
+                modifier = Modifier.fillMaxWidth().testTag("save_project_plan"),
+            ) { Text(if (mutation.isBusy) "Saving…" else "Save project plan") }
             OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
                 Text("Reload plan")
             }
         }
     }
+}
+
+@Composable
+private fun PlanPhaseEditor(
+    phaseKey: String,
+    phase: PlanPhase,
+    onPhaseChanged: (PlanPhase) -> Unit,
+    onRemovePhase: () -> Unit,
+    onAddStep: () -> Unit,
+    onCreateTask: (PlanStep) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth().testTag("plan_phase_$phaseKey")) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(phaseKey, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = phase.status,
+                onValueChange = { onPhaseChanged(phase.copy(status = it)) },
+                label = { Text("Phase status") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            phase.steps.forEach { step ->
+                PlanStepEditor(
+                    phaseKey = phaseKey,
+                    step = step,
+                    onStepChanged = { next ->
+                        onPhaseChanged(phase.copy(steps = phase.steps.map { if (it.id == step.id) next else it }))
+                    },
+                    onCreateTask = { onCreateTask(step) },
+                    onUnlinkTask = {
+                        onPhaseChanged(
+                            phase.copy(
+                                steps = phase.steps.map {
+                                    if (it.id == step.id) {
+                                        it.copy(taskId = null, taskStatus = null, taskTitle = null)
+                                    } else {
+                                        it
+                                    }
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onAddStep, modifier = Modifier.weight(1f)) {
+                    Text("Add step")
+                }
+                OutlinedButton(onClick = onRemovePhase, modifier = Modifier.weight(1f)) {
+                    Text("Remove phase")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanStepEditor(
+    phaseKey: String,
+    step: PlanStep,
+    onStepChanged: (PlanStep) -> Unit,
+    onCreateTask: () -> Unit,
+    onUnlinkTask: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("plan_step_${phaseKey}_${step.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = step.name,
+                onValueChange = { onStepChanged(step.copy(name = it)) },
+                label = { Text("Step") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = step.status,
+                onValueChange = { onStepChanged(step.copy(status = it)) },
+                label = { Text("Step status") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = step.notes.orEmpty(),
+                onValueChange = { onStepChanged(step.copy(notes = it.ifBlank { null })) },
+                label = { Text("Detailed notes / task instructions") },
+                minLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+                supportingText = {
+                    Text("These notes prefill the task description when a task is created from this step.")
+                },
+            )
+            step.taskId?.takeIf { it.isNotBlank() }?.let { taskId ->
+                Text(
+                    "Linked task: ${step.taskTitle ?: taskId} • ${step.taskStatus ?: "linked"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                OutlinedButton(onClick = onUnlinkTask, modifier = Modifier.fillMaxWidth()) {
+                    Text("Unlink task")
+                }
+            }
+            OutlinedButton(
+                onClick = onCreateTask,
+                enabled = step.name.isNotBlank() && step.taskId.isNullOrBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (step.taskId.isNullOrBlank()) "Create task from step" else "Task already linked")
+            }
+        }
+    }
+}
+
+private fun nextPhaseKey(details: PlanDetails): String {
+    var index = details.size + 1
+    var candidate = "phase-$index"
+    while (candidate in details) {
+        index += 1
+        candidate = "phase-$index"
+    }
+    return candidate
 }

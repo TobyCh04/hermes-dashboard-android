@@ -70,7 +70,9 @@ fun TaskActionBar(
         pendingKind = kind.name
         pendingKey = newIdempotencyKey(kind.name.lowercase())
         note = ""
-        selectedDependencies = task.dependencies
+        selectedDependencies = task.dependencies.filter { dependencyId ->
+            allTasks.firstOrNull { it.id == dependencyId }?.isUnfinished() == true
+        }
     }
 
     LaunchedEffect(mutation.message) {
@@ -272,11 +274,21 @@ private fun DependencySelection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Full dependency set", style = MaterialTheme.typography.titleSmall)
-        val choices = allTasks.filter { it.id != task.id && it.status != "deleted" }
+        val choices = allTasks.unfinishedDependencyCandidates(task.id)
+        var expanded by rememberSaveable(task.id) { mutableStateOf(false) }
+        val selectedOutsidePreview = selected.any { selectedId ->
+            choices.any { it.id == selectedId } && choices.indexOfFirst { it.id == selectedId } >= DEPENDENCY_PREVIEW_COUNT
+        }
+        val visibleChoices = if (!expanded && selectedOutsidePreview) {
+            (choices.take(DEPENDENCY_PREVIEW_COUNT) + selected.mapNotNull { id -> choices.find { it.id == id } })
+                .distinctBy(WorkspaceTask::id)
+        } else {
+            choices.collapsiblePreview(expanded, DEPENDENCY_PREVIEW_COUNT)
+        }
         if (choices.isEmpty()) {
             Text("No other tasks are available.", style = MaterialTheme.typography.bodySmall)
         } else {
-            choices.take(20).forEach { candidate ->
+            visibleChoices.forEach { candidate ->
                 val checked = candidate.id in selected
                 Surface(
                     modifier = Modifier
@@ -313,6 +325,13 @@ private fun DependencySelection(
                     }
                 }
             }
+            CollapsibleListToggle(
+                totalCount = choices.size,
+                previewCount = DEPENDENCY_PREVIEW_COUNT,
+                expanded = expanded,
+                onToggle = { expanded = !expanded },
+                tag = "dependency_selection_toggle",
+            )
         }
     }
 }

@@ -2,7 +2,7 @@
 
 Native Android access client for the Hermes Dashboard control plane.
 
-T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
+T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. T11.6 adds protected snapshot caching, connectivity state, and deep links; notification channels are scaffolded, but event publishers and runtime permission handling remain deferred until the coordinator event source is defined. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
 
 ## Repository boundary
 
@@ -18,7 +18,7 @@ This Android repository is an API client. It must never:
 
 Server-returned fields such as `repository`, `worktree`, plan `path`, and Syncthing folder `path` are opaque coordinator metadata. They are not Android-local paths and must not be passed to device filesystem APIs.
 
-Room currently stores only the user-entered dashboard origin. A later Room cache may store age-labelled read snapshots for offline display. It remains disposable and non-authoritative, and unsafe mutations stay disabled while offline.
+Room stores the user-entered dashboard origin plus disposable, age-labelled read snapshots encrypted with Android Keystore. The cache remains non-authoritative, unsafe mutations stay disabled without a usable network, and Android backup is disabled because these snapshots contain private coordinator state.
 
 ## Access model
 
@@ -67,14 +67,16 @@ Human mutations must render `409` stale/lifecycle conflicts and refetch current 
 ## Workspace and monitoring scope (T11.3–T11.5)
 
 - The Workspace project grid links to a mission board with project health, workers, execution activity, task filters, and task cards.
+- The project board defaults to unfinished projects; finished projects remain available through the explicit board filter dropdown. Long project, task, approval, activity, artifact, evidence, Cron, Syncthing, dependency, mission-filter, and task-creation selection lists show a bounded preview with an accessible `Show all (N)`/`Show less` toggle. Loading, error, and empty states are never hidden behind list collapse.
 - Task detail provides read-only overview, verification/evidence, artifact download availability, and activity views. Coordinator filesystem paths remain opaque; only reduced repository labels are shown and URI-only artifacts are not treated as device files.
 - Tasks requiring a review or clarification appear in a full-screen approval inbox. Guarded human actions remain server-authoritative; the Cron and Syncthing monitors add no service-control or remote-shell actions.
 - Cron shows schedule, enabled state, next/last run, and the latest result or error summary. Syncthing shows daemon availability, device connectivity, folder state/progress, last sync, and folder/service errors.
 - Cron and Syncthing use separate repositories and ViewModels created from the same saved Tailnet origin. A failure in either monitor does not replace the other monitor or a valid Workspace snapshot.
 - The visible Cron screen polls every 30 seconds and Syncthing every 15 seconds. Navigation and app lifecycle events stop their polling when the screen is hidden or the app is backgrounded.
-- Projects, missions, tasks, and workers load independently. Successful snapshots stay visible with age and stale/error labels when a refresh fails; there is no Room snapshot cache yet.
+- Projects, missions, tasks, and workers load independently. Successful snapshots stay visible with age and stale/error labels when a refresh fails; disposable protected Room snapshots provide the same fallback across process restarts.
 - Compact widths use bottom navigation and card/list layouts. Wider K Pad-class widths use a navigation rail while retaining the same mobile information architecture rather than rendering desktop tables.
 - Monitor repositories are GET-only. Supported human Workspace mutations use the frozen control-plane contract; Android still never calls worker registration, lease, verification-submission, or arbitrary service-control routes.
+- Notification channels are created for future coordinator events, but no background event publisher exists yet; the app does not claim approval, failure, clarification, or artifact-ready notifications are available.
 
 ## Build and test
 

@@ -12,6 +12,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -24,6 +28,8 @@ fun ApprovalInboxScreen(
     onRefresh: () -> Unit,
     onOpenTask: (String) -> Unit,
 ) {
+    var inboxExpanded by rememberSaveable { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -44,7 +50,7 @@ fun ApprovalInboxScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Read only • decisions and clarification answers are added in a later task.",
+                        text = "Coordinator-backed • review and clarification actions are available in task detail.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -77,8 +83,20 @@ fun ApprovalInboxScreen(
                         )
                     }
                 } else {
-                    items(pending, key = WorkspaceTask::id) { task ->
+                    items(
+                        pending.collapsiblePreview(inboxExpanded, LIST_PREVIEW_COUNT),
+                        key = WorkspaceTask::id,
+                    ) { task ->
                         TaskCard(task = task, onClick = { onOpenTask(task.id) })
+                    }
+                    item {
+                        CollapsibleListToggle(
+                            totalCount = pending.size,
+                            previewCount = LIST_PREVIEW_COUNT,
+                            expanded = inboxExpanded,
+                            onToggle = { inboxExpanded = !inboxExpanded },
+                            tag = "approval_inbox_toggle",
+                        )
                     }
                 }
             }

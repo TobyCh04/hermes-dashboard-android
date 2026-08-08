@@ -10,12 +10,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -184,11 +185,8 @@ class TaskMutationRepository @OptIn(ExperimentalSerializationApi::class) constru
             json.parseToJsonElement(raw).jsonObject["detail"]
         }.getOrNull()
         val detailObject = detail as? JsonObject
-        val message = when {
-            detailObject != null -> detailObject.string("message")
-            detail != null -> detail.jsonPrimitive.contentOrNull
-            else -> null
-        } ?: "Server rejected the mutation (HTTP ${error.code()})"
+        val message = detail?.detailMessage()
+            ?: "Server rejected the mutation (HTTP ${error.code()})"
         if (error.code() == 409 && detailObject != null) {
             val currentTask = detailObject["current_task"]?.let { element ->
                 runCatching { json.decodeFromJsonElement<WorkspaceTask>(element) }.getOrNull()
@@ -203,7 +201,19 @@ class TaskMutationRepository @OptIn(ExperimentalSerializationApi::class) constru
         return MutationHttpException(error.code(), message)
     }
 
-    private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonElement.detailMessage(): String? = when (this) {
+        is JsonObject -> string("message")
+            ?: string("detail")
+            ?: string("error")
+            ?: toString().takeIf { it != "{}" }
+        is JsonArray -> mapNotNull { item ->
+            item.detailMessage() ?: item.toString().takeIf { it != "{}" }
+        }.joinToString("; ").takeIf(String::isNotBlank)
+        is JsonPrimitive -> contentOrNull?.trim()?.takeIf(String::isNotBlank)
+    }
 }
 
 fun newIdempotencyKey(action: String): String =
@@ -243,7 +253,7 @@ private interface TaskMutationApi {
         @Body request: TaskPauseRequest,
     ): WorkspaceTask
 
-    @PUT(ApiContract.ControlPlane.DEPENDENCIES)
+    @PATCH(ApiContract.ControlPlane.DEPENDENCIES)
     suspend fun updateDependencies(
         @Path("task_id") taskId: String,
         @Body request: TaskDependenciesRequest,

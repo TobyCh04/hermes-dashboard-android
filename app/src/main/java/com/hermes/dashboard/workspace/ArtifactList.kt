@@ -15,8 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,8 +43,12 @@ fun ArtifactList(
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as HermesDashboardApplication
-    val scheduler = remember(application) {
-        ArtifactUploadScheduler(application, application.container.mutationConnectivity)
+    val scheduler = remember(application, endpointOrigin) {
+        ArtifactUploadScheduler(
+            context = application,
+            connectivity = application.container.mutationConnectivity,
+            endpointOrigin = endpointOrigin.orEmpty(),
+        )
     }
     val downloadManager = remember(application) {
         ArtifactDownloadManager(application, application.container.mutationConnectivity)
@@ -50,9 +56,11 @@ fun ArtifactList(
     val workManager = remember(application) { WorkManager.getInstance(application) }
     val uploadTag = remember(task.id) { ArtifactUploadScheduler.tagForTask(task.id) }
     var uploads by remember(task.id) { mutableStateOf(emptyList<WorkInfo>()) }
-    var uploadPollToken by remember(task.id) { mutableStateOf(0) }
+    var uploadPollToken by remember(task.id) { mutableIntStateOf(0) }
     val latestUpload = uploads.lastOrNull()
     var localMessage by remember(task.id) { mutableStateOf<String?>(null) }
+    var resultsExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
+    var artifactsExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
 
     LaunchedEffect(uploadTag, uploadPollToken) {
         while (isActive) {
@@ -103,7 +111,16 @@ fun ArtifactList(
             if (summary.results.isEmpty()) {
                 Text("No verification results submitted.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                summary.results.forEach { result -> VerificationResultCard(result) }
+                summary.results
+                    .collapsiblePreview(resultsExpanded, EVIDENCE_PREVIEW_COUNT)
+                    .forEach { result -> VerificationResultCard(result) }
+                CollapsibleListToggle(
+                    totalCount = summary.results.size,
+                    previewCount = EVIDENCE_PREVIEW_COUNT,
+                    expanded = resultsExpanded,
+                    onToggle = { resultsExpanded = !resultsExpanded },
+                    tag = "verification_results_toggle",
+                )
             }
         }
 
@@ -112,20 +129,29 @@ fun ArtifactList(
             if (task.artifacts.isEmpty()) {
                 Text("No artifacts submitted.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                task.artifacts.forEach { artifact ->
-                    ArtifactCard(
-                        artifact = artifact,
-                        downloadEnabled = mutation.isOnline && endpointOrigin != null,
-                        onDownload = {
-                            localMessage = try {
-                                downloadManager.enqueue(endpointOrigin.orEmpty(), artifact)
-                                "Download queued."
-                            } catch (error: Throwable) {
-                                error.message ?: "Could not queue download"
-                            }
-                        },
-                    )
-                }
+                task.artifacts
+                    .collapsiblePreview(artifactsExpanded, EVIDENCE_PREVIEW_COUNT)
+                    .forEach { artifact ->
+                        ArtifactCard(
+                            artifact = artifact,
+                            downloadEnabled = mutation.isOnline && endpointOrigin != null,
+                            onDownload = {
+                                localMessage = try {
+                                    downloadManager.enqueue(endpointOrigin.orEmpty(), artifact)
+                                    "Download queued."
+                                } catch (error: Throwable) {
+                                    error.message ?: "Could not queue download"
+                                }
+                            },
+                        )
+                    }
+                CollapsibleListToggle(
+                    totalCount = task.artifacts.size,
+                    previewCount = EVIDENCE_PREVIEW_COUNT,
+                    expanded = artifactsExpanded,
+                    onToggle = { artifactsExpanded = !artifactsExpanded },
+                    tag = "artifacts_toggle",
+                )
             }
             latestUpload?.let { work -> UploadWorkStatus(work) }
             localMessage?.let {

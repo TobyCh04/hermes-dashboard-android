@@ -15,8 +15,8 @@ import kotlin.math.roundToInt
 fun LastUpdatedLabel(
     state: MonitorUiState<*>,
     staleAfterMillis: Long,
-    label: String = "Snapshot",
     modifier: Modifier = Modifier,
+    label: String = "Snapshot",
     nowMillis: Long = System.currentTimeMillis(),
 ) {
     val updatedAt = state.lastUpdatedMillis

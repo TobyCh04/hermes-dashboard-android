@@ -6,8 +6,8 @@ import org.junit.Test
 
 class ConnectivityStatusTest {
     @Test
-    fun unsafeWritesRequireAValidatedDefaultNetwork() {
-        assertFalse(
+    fun reachablePrivateNetworksDoNotRequireGlobalInternetValidation() {
+        assertTrue(
             connectivityStatus(
                 hasDefaultNetwork = true,
                 hasInternetCapability = true,

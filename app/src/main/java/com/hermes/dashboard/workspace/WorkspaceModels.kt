@@ -13,6 +13,26 @@ data class ProjectsResponse(
 )
 
 @Serializable
+data class PlanPhase(
+    val status: String = "pending",
+    val steps: List<PlanStep> = emptyList(),
+)
+
+typealias PlanDetails = Map<String, PlanPhase>
+
+@Serializable
+data class PlanStep(
+    val id: Int,
+    val name: String = "",
+    val status: String = "pending",
+    val notes: String? = null,
+    @SerialName("task_id") val taskId: String? = null,
+    @SerialName("task_status") val taskStatus: String? = null,
+    @SerialName("task_title") val taskTitle: String? = null,
+    @SerialName("task_missing") val taskMissing: Boolean = false,
+)
+
+@Serializable
 data class ProjectSummary(
     @SerialName("project_id") val id: String,
     val name: String,
@@ -28,6 +48,7 @@ data class ProjectSummary(
     @SerialName("mission_id") val missionId: String? = null,
     val execution: ProjectExecution = ProjectExecution(),
     @SerialName("plan_sync") val planSync: PlanSync? = null,
+    val details: PlanDetails = emptyMap(),
 )
 
 @Serializable
@@ -338,6 +359,7 @@ data class ProjectPlanUpdateRequest(
     val progress: Int? = null,
     val deadline: String? = null,
     val category: String? = null,
+    val details: PlanDetails? = null,
     @SerialName("_source_sha256") val sourceSha256: String,
     @SerialName("_idempotency_key") val idempotencyKey: String,
 )
@@ -350,9 +372,88 @@ data class ProjectPlanUpdateResponse(
     @SerialName("idempotent_replay") val idempotentReplay: Boolean = false,
 )
 
+fun ProjectPlanResponse.linkTaskToStep(
+    phaseKey: String,
+    stepId: Int,
+    task: WorkspaceTask,
+): ProjectPlanUpdateRequest = updateTaskLink(
+    phaseKey = phaseKey,
+    stepId = stepId,
+    taskId = task.id,
+    stepStatus = "in_progress",
+)
+
+fun ProjectPlanResponse.unlinkTaskFromStep(
+    phaseKey: String,
+    stepId: Int,
+): ProjectPlanUpdateRequest = updateTaskLink(
+    phaseKey = phaseKey,
+    stepId = stepId,
+    taskId = null,
+    stepStatus = "pending",
+)
+
+private fun ProjectPlanResponse.updateTaskLink(
+    phaseKey: String,
+    stepId: Int,
+    taskId: String?,
+    stepStatus: String,
+): ProjectPlanUpdateRequest {
+    val phase = project.details[phaseKey] ?: error("Plan phase not found: $phaseKey")
+    check(phase.steps.any { it.id == stepId }) { "Plan step not found: $phaseKey/$stepId" }
+    val details = project.details.mapValues { (key, currentPhase) ->
+        if (key != phaseKey) {
+            currentPhase.toPersisted()
+        } else {
+            currentPhase.copy(
+                steps = currentPhase.steps.map { step ->
+                    if (step.id != stepId) {
+                        step.toPersisted()
+                    } else {
+                        step.copy(
+                            status = stepStatus,
+                            taskId = taskId,
+                            taskStatus = null,
+                            taskTitle = null,
+                            taskMissing = false,
+                        ).toPersisted()
+                    }
+                },
+            ).toPersisted()
+        }
+    }
+    return ProjectPlanUpdateRequest(
+        name = project.name,
+        status = project.status,
+        progress = project.progress,
+        phase = project.phase,
+        nextStep = project.nextStep,
+        deadline = project.deadline,
+        category = project.category,
+        details = details,
+        sourceSha256 = requireNotNull(sync.sha256) { "Plan revision is missing" },
+        idempotencyKey = newIdempotencyKey("project-plan-link"),
+    )
+}
+
+fun PlanDetails.toPersisted(): PlanDetails = mapValues { (_, phase) -> phase.toPersisted() }
+
+fun PlanPhase.toPersisted(): PlanPhase = copy(steps = steps.map(PlanStep::toPersisted))
+
+fun PlanStep.toPersisted(): PlanStep = copy(
+    taskStatus = null,
+    taskTitle = null,
+    taskMissing = false,
+)
+
 @Serializable
 data class ArtifactUploadResponse(
     val artifact: Artifact,
     val task: WorkspaceTask,
     @SerialName("idempotent_replay") val idempotentReplay: Boolean = false,
 )
+
+internal fun coordinatorLabel(value: String?): String {
+    if (value.isNullOrBlank()) return "Not set"
+    return value.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+}

@@ -15,10 +15,11 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.hermes.dashboard.HermesDashboardApplication
+import com.hermes.dashboard.settings.EndpointOrigin
 import java.io.FileNotFoundException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -29,9 +30,11 @@ import okio.source
 class ArtifactUploadScheduler(
     private val context: Context,
     private val connectivity: MutationConnectivity,
+    private val endpointOrigin: String,
 ) {
     fun enqueue(task: WorkspaceTask, uri: Uri, kind: String = "evidence"): String {
         if (!connectivity.isOnline.value) throw OfflineMutationException()
+        val normalizedOrigin = EndpointOrigin.normalize(endpointOrigin).getOrElse { throw it }
         require(task.revision.matches(Regex("[0-9a-f]{64}"))) {
             "Refresh the task before uploading evidence"
         }
@@ -42,12 +45,13 @@ class ArtifactUploadScheduler(
         val key = newIdempotencyKey("artifact-upload")
         val request = OneTimeWorkRequestBuilder<ArtifactUploadWorker>()
             .setInputData(
-                workDataOf(
-                    ArtifactUploadWorker.KEY_TASK_ID to task.id,
-                    ArtifactUploadWorker.KEY_EXPECTED_REVISION to task.revision,
-                    ArtifactUploadWorker.KEY_URI to uri.toString(),
-                    ArtifactUploadWorker.KEY_KIND to kind,
-                    ArtifactUploadWorker.KEY_IDEMPOTENCY_KEY to key,
+                ArtifactUploadWorker.artifactUploadInputData(
+                    taskId = task.id,
+                    expectedRevision = task.revision,
+                    uri = uri.toString(),
+                    kind = kind,
+                    idempotencyKey = key,
+                    endpointOrigin = normalizedOrigin,
                 ),
             )
             .setConstraints(
@@ -82,10 +86,17 @@ class ArtifactUploadWorker(
         val kind = inputData.getString(KEY_KIND) ?: "evidence"
         val uri = inputData.getString(KEY_URI)?.let(Uri::parse) ?: return failed("Missing artifact URI")
         val app = applicationContext as? HermesDashboardApplication
-            ?: return failed("Application container is unavailable")
-        val origin = app.container.endpointStore.endpoint.first()?.trim().orEmpty()
-        if (origin.isBlank()) return failed("Dashboard endpoint is not configured")
+            ?: run {
+                releasePersistedPermission(uri)
+                return failed("Application container is unavailable")
+            }
+        val origin = endpointOrigin(inputData)
+            ?: run {
+                releasePersistedPermission(uri)
+                return failed("Upload endpoint is missing or invalid")
+            }
 
+        var retrying = false
         return try {
             val selected = inspectSelectedArtifact(applicationContext, uri)
             setProgress(workDataOf(KEY_PROGRESS to "hashing"))
@@ -120,17 +131,32 @@ class ArtifactUploadWorker(
                     KEY_PROGRESS to "complete",
                 ),
             )
-        } catch (error: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
             val disposition = ArtifactUploadRetryPolicy.classify(error)
             if (disposition == ArtifactUploadDisposition.RETRY && runAttemptCount < MAX_RETRIES) {
+                retrying = true
                 Result.retry()
             } else {
                 failed(error.message ?: "Artifact upload failed")
             }
+        } finally {
+            if (!retrying) releasePersistedPermission(uri)
         }
     }
 
     private fun failed(message: String): Result = Result.failure(workDataOf(KEY_ERROR to message.take(1000)))
+
+    private fun releasePersistedPermission(uri: Uri) {
+        runCatching {
+            // A provider may reject a grant it did not issue; cleanup is best effort.
+            applicationContext.contentResolver.releasePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
 
     companion object {
         const val KEY_TASK_ID = "task_id"
@@ -138,6 +164,7 @@ class ArtifactUploadWorker(
         const val KEY_URI = "uri"
         const val KEY_KIND = "kind"
         const val KEY_IDEMPOTENCY_KEY = "idempotency_key"
+        const val KEY_ENDPOINT_ORIGIN = "endpoint_origin"
         const val KEY_ARTIFACT_ID = "artifact_id"
         const val KEY_RESULT_REVISION = "result_revision"
         const val KEY_PROGRESS = "progress"
@@ -153,6 +180,26 @@ class ArtifactUploadWorker(
             "application/json", "application/pdf", "application/vnd.android.package-archive",
             "application/xml", "application/zip", "image/jpeg", "image/png", "text/csv",
             "text/html", "text/markdown", "text/plain", "text/x-diff", "text/xml",
+        )
+
+        internal fun endpointOrigin(data: Data): String? = data
+            .getString(KEY_ENDPOINT_ORIGIN)
+            ?.let { EndpointOrigin.normalize(it).getOrNull() }
+
+        internal fun artifactUploadInputData(
+            taskId: String,
+            expectedRevision: String,
+            uri: String,
+            kind: String,
+            idempotencyKey: String,
+            endpointOrigin: String,
+        ): Data = workDataOf(
+            KEY_TASK_ID to taskId,
+            KEY_EXPECTED_REVISION to expectedRevision,
+            KEY_URI to uri,
+            KEY_KIND to kind,
+            KEY_IDEMPOTENCY_KEY to idempotencyKey,
+            KEY_ENDPOINT_ORIGIN to endpointOrigin,
         )
 
         internal fun inspectSelectedArtifact(context: Context, uri: Uri): SelectedArtifact {

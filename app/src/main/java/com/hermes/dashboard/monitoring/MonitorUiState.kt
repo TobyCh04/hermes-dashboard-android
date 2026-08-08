@@ -116,6 +116,10 @@ abstract class EndpointPollingViewModel<T, R>(
 
     protected abstract suspend fun load(repository: R): T
 
+    protected fun activeRepositoryOrNull(): R? = repository
+
+    protected fun repositoryIsCurrent(candidate: R): Boolean = candidate === repository
+
     private fun startPolling() {
         val activeRepository = repository ?: return
         val activeOrigin = repositoryOrigin ?: return

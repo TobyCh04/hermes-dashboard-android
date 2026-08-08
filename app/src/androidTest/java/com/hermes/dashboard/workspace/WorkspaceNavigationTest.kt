@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -82,7 +85,7 @@ class WorkspaceNavigationTest {
     }
 
     @Test
-    fun approvalInboxIsAFullScreenReadOnlyRoute() {
+    fun approvalInboxIsAFullScreenCoordinatorBackedRoute() {
         composeRule.setContent {
             AppTheme {
                 Box(Modifier.width(400.dp).height(900.dp)) {
@@ -95,7 +98,127 @@ class WorkspaceNavigationTest {
 
         composeRule.onNodeWithTag("approval_inbox_screen").assertIsDisplayed()
         composeRule.onNodeWithText("Build workspace reads").assertIsDisplayed()
-        composeRule.onNodeWithText("Read only").assertIsDisplayed()
+        composeRule.onNodeWithText("Coordinator-backed").assertIsDisplayed()
+    }
+
+    @Test
+    fun projectBoardShowsUnfinishedByDefaultAndDropdownRevealsFinished() {
+        composeRule.setContent {
+            AppTheme {
+                Box(Modifier.width(400.dp).height(900.dp)) {
+                    WorkspaceDashboard(
+                        uiState = populatedState().copy(
+                            projects = ReadState.Data(
+                                ProjectsResponse(
+                                    projects = listOf(
+                                        ProjectSummary(
+                                            id = "project_active",
+                                            name = "Active build project",
+                                            status = "in_progress",
+                                        ),
+                                        ProjectSummary(
+                                            id = "project_done",
+                                            name = "Legacy complete project",
+                                            status = "complete",
+                                        ),
+                                    ),
+                                ),
+                                System.currentTimeMillis(),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Active build project").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Legacy complete project").assertCountEquals(0)
+        composeRule.onNodeWithText("Board: Unfinished (1)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("project_board_filter").performClick()
+        composeRule.onNodeWithTag("project_board_filter_finished").performClick()
+
+        composeRule.onNodeWithText("Legacy complete project").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Active build project").assertCountEquals(0)
+        composeRule.onNodeWithText("Board: Finished (1)").assertIsDisplayed()
+    }
+
+    @Test
+    fun longMissionBoardTaskListCollapsesBehindShowAllToggle() {
+        val manyTasks = (1..12).map { index ->
+            WorkspaceTask(
+                id = "task_$index",
+                missionId = "mis_1",
+                title = "Board task $index",
+                status = "in_progress",
+            )
+        }
+        composeRule.setContent {
+            AppTheme {
+                Box(Modifier.width(400.dp).height(900.dp)) {
+                    WorkspaceDashboard(
+                        uiState = populatedState().copy(
+                            tasks = ReadState.Data(manyTasks, System.currentTimeMillis()),
+                        ),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Mobile workspace project").performClick()
+        composeRule.onNodeWithTag("mission_board_screen")
+            .performScrollToNode(hasText("Show all (12)"))
+        composeRule.onAllNodesWithText("Board task 12").assertCountEquals(0)
+
+        composeRule.onNodeWithText("Show all (12)").performClick()
+        composeRule.onNodeWithTag("mission_board_screen")
+            .performScrollToNode(hasText("Board task 12"))
+        composeRule.onNodeWithText("Board task 12").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("mission_board_screen")
+            .performScrollToNode(hasText("Show less"))
+        composeRule.onNodeWithText("Show less").performClick()
+        composeRule.onAllNodesWithText("Board task 12").assertCountEquals(0)
+    }
+
+    @Test
+    fun successfulTaskDeletionReturnsToThePreviousWorkspaceRoute() {
+        var deleteCalled = false
+        val deletableTask = WorkspaceTask(
+            id = "task_1",
+            missionId = "mis_1",
+            title = "Delete this blocked task",
+            status = "blocked",
+            revision = "a".repeat(64),
+        )
+        composeRule.setContent {
+            AppTheme {
+                Box(Modifier.width(400.dp).height(900.dp)) {
+                    WorkspaceDashboard(
+                        uiState = populatedState().copy(
+                            tasks = ReadState.Data(listOf(deletableTask), System.currentTimeMillis()),
+                            taskDetails = emptyMap(),
+                        ),
+                        actions = WorkspaceActions(
+                            deleteTask = { _, _, afterDelete ->
+                                deleteCalled = true
+                                afterDelete()
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Mobile workspace project").performClick()
+        composeRule.onNodeWithTag("mission_board_screen")
+            .performScrollToNode(hasText("Delete this blocked task"))
+        composeRule.onNodeWithText("Delete this blocked task").performClick()
+        composeRule.onNodeWithText("Review deletion").performScrollTo().performClick()
+        composeRule.onNodeWithText("Delete task").performClick()
+
+        composeRule.onNodeWithTag("mission_board_screen").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(deleteCalled) }
     }
 
     @Test

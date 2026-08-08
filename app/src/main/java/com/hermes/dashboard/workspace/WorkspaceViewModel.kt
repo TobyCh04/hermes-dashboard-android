@@ -122,6 +122,11 @@ data class WorkspaceUiState(
         (activity as? ReadState.Data)?.value.orEmpty().filter { it.taskId == taskId }
 }
 
+private data class PlanTaskCreationResult(
+    val task: WorkspaceTask,
+    val plan: ProjectPlanUpdateResponse,
+)
+
 class WorkspaceViewModel(
     private val endpointStore: EndpointStore,
     private val repositoryFactory: WorkspaceRepositoryFactory,
@@ -272,40 +277,63 @@ class WorkspaceViewModel(
     }
 
     fun createTask(request: TaskCreateRequest) {
-        runMutation("create task", "Task created and queued for worker review") { active ->
-            val task = active.createTask(request)
-            applyTask(task)
-            mutableUiState.update { state ->
-                state.copy(mutation = state.mutation.copy(lastCreatedTaskId = task.id))
-            }
-        }
+        runMutation(
+            action = "create task",
+            successMessage = "Task created and queued for worker review",
+            block = { active -> active.createTask(request) },
+            onSuccess = { task ->
+                applyTask(task)
+                mutableUiState.update { state ->
+                    state.copy(mutation = state.mutation.copy(lastCreatedTaskId = task.id))
+                }
+            },
+        )
+    }
+
+    fun createTaskFromPlan(
+        projectId: String,
+        phaseKey: String,
+        stepId: Int,
+        request: TaskCreateRequest,
+    ) {
+        runMutation(
+            action = "create and link task",
+            successMessage = "Task created and linked to the plan step",
+            block = { active ->
+                // Read the current revision before creating the task so an old Android
+                // plan screen cannot create a task against an already-stale plan.
+                val currentPlan = active.loadProjectPlan(projectId)
+                val task = active.createTask(request)
+                try {
+                    val linkRequest = currentPlan.linkTaskToStep(phaseKey, stepId, task)
+                    PlanTaskCreationResult(
+                        task = task,
+                        plan = active.updateProjectPlan(projectId, linkRequest),
+                    )
+                } catch (error: Throwable) {
+                    throw IllegalStateException(
+                        "Task ${task.id} was created, but the plan step could not be linked: ${error.message}",
+                        error,
+                    )
+                }
+            },
+            onSuccess = { result ->
+                applyTask(result.task)
+                applyProjectPlanResponse(projectId, result.plan)
+                mutableUiState.update { state ->
+                    state.copy(mutation = state.mutation.copy(lastCreatedTaskId = result.task.id))
+                }
+            },
+        )
     }
 
     fun updateProjectPlan(projectId: String, request: ProjectPlanUpdateRequest) {
-        runMutation("save plan", "Project plan saved") { active ->
-            val response = active.updateProjectPlan(projectId, request)
-            val plan = ProjectPlanResponse(
-                project = response.project,
-                sync = PlanSync(status = "synced", source = "markdown", sha256 = response.sourceSha256),
-            )
-            mutableUiState.update { state ->
-                val projects = (state.projects as? ReadState.Data)?.let { current ->
-                    current.copy(
-                        value = current.value.copy(
-                            projects = current.value.projects.map { project ->
-                                if (project.id == projectId) response.project else project
-                            },
-                        ),
-                    )
-                } ?: state.projects
-                state.copy(
-                    projects = projects,
-                    projectPlans = state.projectPlans + (
-                        projectId to ReadState.Data(plan, nowMillis())
-                        ),
-                )
-            }
-        }
+        runMutation(
+            action = "save plan",
+            successMessage = "Project plan saved",
+            block = { active -> active.updateProjectPlan(projectId, request) },
+            onSuccess = { response -> applyProjectPlanResponse(projectId, response) },
+        )
     }
 
     fun pauseTask(task: WorkspaceTask, paused: Boolean, idempotencyKey: String) {
@@ -361,19 +389,30 @@ class WorkspaceViewModel(
         }
     }
 
-    fun deleteTask(task: WorkspaceTask, idempotencyKey: String) {
-        runMutation("delete task", "Unstarted task deleted") { active ->
-            active.deleteTask(
-                task.id,
-                TaskDeleteRequest(task.requireRevision(), idempotencyKey),
-            )
-            mutableUiState.update { state ->
-                val tasks = (state.tasks as? ReadState.Data)?.let { current ->
-                    current.copy(value = current.value.filterNot { it.id == task.id })
-                } ?: state.tasks
-                state.copy(tasks = tasks, taskDetails = state.taskDetails - task.id)
-            }
-        }
+    fun deleteTask(
+        task: WorkspaceTask,
+        idempotencyKey: String,
+        afterDelete: () -> Unit = {},
+    ) {
+        runMutation(
+            action = "delete task",
+            successMessage = "Unstarted task deleted",
+            block = { active ->
+                active.deleteTask(
+                    task.id,
+                    TaskDeleteRequest(task.requireRevision(), idempotencyKey),
+                )
+            },
+            onSuccess = {
+                mutableUiState.update { state ->
+                    val tasks = (state.tasks as? ReadState.Data)?.let { current ->
+                        current.copy(value = current.value.filterNot { it.id == task.id })
+                    } ?: state.tasks
+                    state.copy(tasks = tasks, taskDetails = state.taskDetails - task.id)
+                }
+                afterDelete()
+            },
+        )
     }
 
     private suspend fun loadInitialWorkspace(
@@ -595,17 +634,21 @@ class WorkspaceViewModel(
         taskId: String,
         block: suspend (TaskMutationRepository) -> WorkspaceTask,
     ) {
-        runMutation(action, "Task state and evidence refreshed") { active ->
-            val task = block(active)
-            check(task.id == taskId)
-            applyTask(task)
-        }
+        runMutation(
+            action = action,
+            successMessage = "Task state and evidence refreshed",
+            block = { active ->
+                block(active).also { task -> check(task.id == taskId) }
+            },
+            onSuccess = ::applyTask,
+        )
     }
 
-    private fun runMutation(
+    private fun <T> runMutation(
         action: String,
         successMessage: String,
-        block: suspend (TaskMutationRepository) -> Unit,
+        block: suspend (TaskMutationRepository) -> T,
+        onSuccess: (T) -> Unit = {},
     ) {
         val active = mutationRepository
         if (active == null) {
@@ -628,8 +671,14 @@ class WorkspaceViewModel(
         val generation = repositoryGeneration
         viewModelScope.launch {
             try {
-                block(active)
+                val result = block(active)
                 if (active !== mutationRepository || generation != repositoryGeneration) return@launch
+                onSuccess(result)
+                mutationMissionId(result)?.let { missionId ->
+                    repository?.takeIf { isCurrentRepository(it, generation) }?.let { readRepository ->
+                        readProjectOverview(readRepository, generation, missionId)
+                    }
+                }
                 mutableUiState.update { state ->
                     state.copy(
                         mutation = state.mutation.copy(
@@ -646,6 +695,7 @@ class WorkspaceViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: MutationConflictException) {
+                if (active !== mutationRepository || generation != repositoryGeneration) return@launch
                 conflict.currentTask?.let(::applyTask)
                 mutableUiState.update { state ->
                     state.copy(
@@ -657,6 +707,7 @@ class WorkspaceViewModel(
                     )
                 }
             } catch (error: Throwable) {
+                if (active !== mutationRepository || generation != repositoryGeneration) return@launch
                 val message = when (error) {
                     is OfflineMutationException -> error.message.orEmpty()
                     is MutationHttpException -> error.message
@@ -672,6 +723,34 @@ class WorkspaceViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun applyProjectPlanResponse(projectId: String, response: ProjectPlanUpdateResponse) {
+        mutableUiState.update { state ->
+            val previousPlan = state.projectPlans[projectId]?.valueOrNull()
+            val plan = ProjectPlanResponse(
+                project = response.project,
+                markdown = previousPlan?.markdown,
+                path = previousPlan?.path,
+                relativePath = previousPlan?.relativePath,
+                sync = PlanSync(status = "synced", source = "markdown", sha256 = response.sourceSha256),
+            )
+            val projects = (state.projects as? ReadState.Data)?.let { current ->
+                current.copy(
+                    value = current.value.copy(
+                        projects = current.value.projects.map { project ->
+                            if (project.id == projectId) response.project else project
+                        },
+                    ),
+                )
+            } ?: state.projects
+            state.copy(
+                projects = projects,
+                projectPlans = state.projectPlans + (
+                    projectId to ReadState.Data(plan, nowMillis())
+                    ),
+            )
         }
     }
 
@@ -696,6 +775,12 @@ class WorkspaceViewModel(
                     ),
             )
         }
+    }
+
+    private fun <T> mutationMissionId(result: T): String? = when (result) {
+        is WorkspaceTask -> result.missionId
+        is TaskDeleteResponse -> result.task.missionId
+        else -> null
     }
 
     private fun isCurrentRepository(
@@ -754,6 +839,6 @@ private fun Throwable.toReadIssue(source: ReadSource, nowMillis: Long): ReadIssu
         kind = kind,
         message = message,
         occurredAtMillis = nowMillis,
-        detail = message?.takeIf { it.isNotBlank() },
+        detail = this.message?.takeIf { it.isNotBlank() },
     )
 }

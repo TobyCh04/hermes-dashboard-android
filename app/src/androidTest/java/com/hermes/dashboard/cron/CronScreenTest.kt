@@ -1,8 +1,17 @@
 package com.hermes.dashboard.cron
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import com.hermes.dashboard.AppTheme
 import com.hermes.dashboard.monitoring.MonitorUiState
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,5 +73,56 @@ class CronScreenTest {
         }
 
         composeRule.onNodeWithText("No scheduled jobs").assertIsDisplayed()
+    }
+
+    @Test
+    fun longJobListCollapsesAndCanBeExpanded() {
+        composeRule.setContent {
+            AppTheme {
+                CronScreen(
+                    state = MonitorUiState(
+                        endpointConfigured = true,
+                        snapshot = CronSnapshot(
+                            jobs = (1..12).map { index -> CronJob(name = "Job $index") },
+                        ),
+                        lastUpdatedMillis = System.currentTimeMillis(),
+                    ),
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("cron_monitor_screen")
+            .performScrollToNode(hasText("Show all (12)"))
+        composeRule.onNodeWithText("Show all (12)").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Job 12").assertCountEquals(0)
+        composeRule.onNodeWithText("Show all (12)").performClick()
+        composeRule.onNodeWithTag("cron_monitor_screen")
+            .performScrollToNode(hasText("Job 12"))
+        composeRule.onNodeWithText("Job 12").assertIsDisplayed()
+    }
+
+    @Test
+    fun cronActionsStayHiddenUntilTheJobCardIsDraggedLeft() {
+        composeRule.setContent {
+            AppTheme {
+                CronScreen(
+                    state = MonitorUiState(
+                        endpointConfigured = true,
+                        snapshot = CronSnapshot(
+                            jobs = listOf(CronJob(id = "job-1", name = "Briefing", enabled = true)),
+                        ),
+                        lastUpdatedMillis = System.currentTimeMillis(),
+                    ),
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Pause").assertCountEquals(0)
+        composeRule.onNodeWithTag("cron_job_job-1").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithText("Pause").assertIsDisplayed()
+        composeRule.onNodeWithText("Remove").assertIsDisplayed()
+        composeRule.onNodeWithText("Run now").assertIsDisplayed()
     }
 }

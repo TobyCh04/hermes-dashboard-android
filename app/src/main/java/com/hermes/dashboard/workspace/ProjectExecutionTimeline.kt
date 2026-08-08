@@ -12,6 +12,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,8 +38,10 @@ fun ProjectExecutionTimeline(
         return
     }
 
+    var expanded by rememberSaveable { mutableStateOf(false) }
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        events.forEach { event ->
+        events.collapsiblePreview(expanded, LIST_PREVIEW_COUNT).forEach { event ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -85,5 +91,12 @@ fun ProjectExecutionTimeline(
                 }
             }
         }
+        CollapsibleListToggle(
+            totalCount = events.size,
+            previewCount = LIST_PREVIEW_COUNT,
+            expanded = expanded,
+            onToggle = { expanded = !expanded },
+            tag = "timeline_toggle",
+        )
     }
 }

@@ -1,6 +1,7 @@
 package com.hermes.dashboard.workspace
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +28,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -33,10 +38,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.hermes.dashboard.cron.CronActionUiState
+import com.hermes.dashboard.cron.CronJob
 import com.hermes.dashboard.cron.CronScreen
 import com.hermes.dashboard.cron.CronSnapshot
 import com.hermes.dashboard.data.snapshotAgeLabel
@@ -50,7 +59,7 @@ import java.time.format.DateTimeFormatter
 private const val WORKSPACE_ROUTE = "workspace"
 private const val PROJECT_ROUTE = "workspace/project/{projectId}"
 private const val PROJECT_PLAN_ROUTE = "workspace/project/{projectId}/plan"
-private const val TASK_CREATE_ROUTE = "workspace/task-create/{projectId}"
+private const val TASK_CREATE_ROUTE = "workspace/task-create/{projectId}?phaseKey={phaseKey}&stepId={stepId}"
 private const val APPROVAL_ROUTE = "workspace/approvals"
 private const val TASK_ROUTE = "workspace/task/{taskId}"
 private const val CRON_ROUTE = "cron"
@@ -69,18 +78,23 @@ data class WorkspaceActions(
     val refreshTask: (String) -> Unit = {},
     val refreshCron: () -> Unit = {},
     val setCronActive: (Boolean) -> Unit = {},
+    val pauseCron: (CronJob) -> Unit = {},
+    val resumeCron: (CronJob) -> Unit = {},
+    val triggerCron: (CronJob) -> Unit = {},
+    val removeCron: (CronJob) -> Unit = {},
     val refreshSyncthing: () -> Unit = {},
     val setSyncthingActive: (Boolean) -> Unit = {},
     val loadProjectPlan: (String) -> Unit = {},
     val refreshProjectPlan: (String) -> Unit = {},
     val createTask: (TaskCreateRequest) -> Unit = {},
+    val createTaskFromPlan: (String, String, Int, TaskCreateRequest) -> Unit = { _, _, _, _ -> },
     val updateProjectPlan: (String, ProjectPlanUpdateRequest) -> Unit = { _, _ -> },
     val pauseTask: (WorkspaceTask, Boolean, String) -> Unit = { _, _, _ -> },
     val updateDependencies: (WorkspaceTask, List<String>, String) -> Unit = { _, _, _ -> },
     val answerClarification: (WorkspaceTask, String, String) -> Unit = { _, _, _ -> },
     val retryTask: (WorkspaceTask, String, String) -> Unit = { _, _, _ -> },
     val decideTask: (WorkspaceTask, String, String, String) -> Unit = { _, _, _, _ -> },
-    val deleteTask: (WorkspaceTask, String) -> Unit = { _, _ -> },
+    val deleteTask: (WorkspaceTask, String, () -> Unit) -> Unit = { _, _, _ -> },
     val clearMutationMessage: () -> Unit = {},
     val openEndpointSettings: () -> Unit = {},
 )
@@ -101,11 +115,14 @@ fun WorkspaceDashboard(
     uiState: WorkspaceUiState,
     modifier: Modifier = Modifier,
     cronState: MonitorUiState<CronSnapshot> = MonitorUiState(),
+    cronActionState: CronActionUiState = CronActionUiState(),
     syncthingState: MonitorUiState<SyncthingSnapshot> = MonitorUiState(),
     actions: WorkspaceActions = WorkspaceActions(),
     initialRoute: String = WORKSPACE_ROUTE,
 ) {
     val navController = rememberNavController()
+    var planDirty by rememberSaveable { mutableStateOf(false) }
+    var showDiscardPlanDialog by rememberSaveable { mutableStateOf(false) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route ?: WORKSPACE_ROUTE
     val currentArea = if (route.startsWith(WORKSPACE_ROUTE)) {
@@ -114,6 +131,12 @@ fun WorkspaceDashboard(
         DashboardArea.entries.firstOrNull { it.route == route } ?: DashboardArea.WORKSPACE
     }
     val canNavigateBack = route != WORKSPACE_ROUTE && route.startsWith(WORKSPACE_ROUTE)
+    LaunchedEffect(route) {
+        if (route != PROJECT_PLAN_ROUTE) planDirty = false
+    }
+    BackHandler(enabled = route == PROJECT_PLAN_ROUTE && planDirty) {
+        showDiscardPlanDialog = true
+    }
     val title = when (route) {
         PROJECT_ROUTE -> "Mission board"
         PROJECT_PLAN_ROUTE -> "Edit project plan"
@@ -134,7 +157,11 @@ fun WorkspaceDashboard(
                         Column {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = "Read only",
+                                text = if (currentArea == DashboardArea.WORKSPACE) {
+                                    "Coordinator-backed"
+                                } else {
+                                    "Read-only monitor"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -142,7 +169,15 @@ fun WorkspaceDashboard(
                     },
                     navigationIcon = {
                         if (canNavigateBack) {
-                            TextButton(onClick = { navController.popBackStack() }) {
+                            TextButton(
+                                onClick = {
+                                    if (route == PROJECT_PLAN_ROUTE && planDirty) {
+                                        showDiscardPlanDialog = true
+                                    } else {
+                                        navController.popBackStack()
+                                    }
+                                },
+                            ) {
                                 Text("Back")
                             }
                         }
@@ -178,14 +213,39 @@ fun WorkspaceDashboard(
                     navController = navController,
                     uiState = uiState,
                     cronState = cronState,
+                    cronActionState = cronActionState,
                     syncthingState = syncthingState,
                     actions = actions,
                     initialRoute = initialRoute,
+                    onPlanDirtyChanged = { planDirty = it },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                 )
             }
+        }
+        if (showDiscardPlanDialog) {
+            AlertDialog(
+                onDismissRequest = { showDiscardPlanDialog = false },
+                title = { Text("Discard project plan edits?") },
+                text = { Text("Your unsaved project plan changes will be lost.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDiscardPlanDialog = false
+                            planDirty = false
+                            navController.popBackStack()
+                        },
+                    ) {
+                        Text("Discard")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardPlanDialog = false }) {
+                        Text("Keep editing")
+                    }
+                },
+            )
         }
     }
 }
@@ -247,9 +307,11 @@ private fun WorkspaceNavHost(
     navController: NavHostController,
     uiState: WorkspaceUiState,
     cronState: MonitorUiState<CronSnapshot>,
+    cronActionState: CronActionUiState,
     syncthingState: MonitorUiState<SyncthingSnapshot>,
     actions: WorkspaceActions,
     initialRoute: String,
+    onPlanDirtyChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -310,11 +372,37 @@ private fun WorkspaceNavHost(
                 mutation = uiState.mutation,
                 onRefresh = { actions.refreshProjectPlan(projectId) },
                 onSave = { request -> actions.updateProjectPlan(projectId, request) },
+                onCreateTaskFromStep = { phaseKey, stepId ->
+                    navController.navigate(
+                        "workspace/task-create/${Uri.encode(projectId)}?phaseKey=${Uri.encode(phaseKey)}&stepId=$stepId",
+                    )
+                },
+                onDirtyChanged = onPlanDirtyChanged,
             )
         }
-        composable(TASK_CREATE_ROUTE) { entry ->
+        composable(
+            route = TASK_CREATE_ROUTE,
+            arguments = listOf(
+                navArgument("phaseKey") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("stepId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) { entry ->
             val projectId = entry.arguments?.getString("projectId").orEmpty()
             val project = uiState.projects.valueOrNull()?.projects?.firstOrNull { it.id == projectId }
+            val phaseKey = entry.arguments?.getString("phaseKey")
+            val stepId = entry.arguments?.getString("stepId")?.toIntOrNull()
+            val planStep = phaseKey?.let { key ->
+                uiState.projectPlans[projectId]?.valueOrNull()?.project?.details?.get(key)
+                    ?.steps?.firstOrNull { it.id == stepId }
+            }
             TaskCreateScreen(
                 initialProject = project,
                 projectsState = uiState.projects,
@@ -326,11 +414,24 @@ private fun WorkspaceNavHost(
                     actions.refreshWorkers()
                     actions.refreshTasks()
                 },
-                onSubmit = actions.createTask,
+                onSubmit = { request ->
+                    if (phaseKey != null && stepId != null) {
+                        actions.createTaskFromPlan(projectId, phaseKey, stepId, request)
+                    } else {
+                        actions.createTask(request)
+                    }
+                },
                 onTaskCreated = { taskId ->
                     actions.clearMutationMessage()
-                    navController.navigate("workspace/task/${Uri.encode(taskId)}")
+                    if (phaseKey != null && stepId != null) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate("workspace/task/${Uri.encode(taskId)}")
+                    }
                 },
+                initialTitle = planStep?.name.orEmpty(),
+                initialDescription = planStep?.notes.orEmpty(),
+                fromPlanStepLabel = planStep?.name,
             )
         }
         composable(APPROVAL_ROUTE) {
@@ -364,7 +465,11 @@ private fun WorkspaceNavHost(
                 onDecision = { action, note, key ->
                     currentTask?.let { actions.decideTask(it, action, note, key) }
                 },
-                onDelete = { key -> currentTask?.let { actions.deleteTask(it, key) } },
+                onDelete = { key ->
+                    currentTask?.let { task ->
+                        actions.deleteTask(task, key) { navController.popBackStack() }
+                    }
+                },
                 onAnswerClarification = { answer, key ->
                     currentTask?.let { actions.answerClarification(it, answer, key) }
                 },
@@ -375,6 +480,11 @@ private fun WorkspaceNavHost(
                 state = cronState,
                 onRefresh = actions.refreshCron,
                 onActiveChanged = actions.setCronActive,
+                actionState = cronActionState,
+                onPause = actions.pauseCron,
+                onResume = actions.resumeCron,
+                onTrigger = actions.triggerCron,
+                onRemove = actions.removeCron,
             )
         }
         composable(SYNCTHING_ROUTE) {

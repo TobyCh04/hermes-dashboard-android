@@ -13,6 +13,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +30,9 @@ import com.hermes.dashboard.monitoring.StatusCard
 import com.hermes.dashboard.monitoring.StatusTone
 import com.hermes.dashboard.monitoring.formatMonitorBytes
 import com.hermes.dashboard.monitoring.formatMonitorTimestamp
+import com.hermes.dashboard.workspace.CollapsibleListToggle
+import com.hermes.dashboard.workspace.LIST_PREVIEW_COUNT
+import com.hermes.dashboard.workspace.collapsiblePreview
 import kotlin.math.roundToInt
 
 @Composable
@@ -35,6 +42,8 @@ fun SyncthingScreen(
     onActiveChanged: (Boolean) -> Unit = {},
 ) {
     MonitorLifecycleEffect(onActiveChanged)
+    var devicesExpanded by rememberSaveable { mutableStateOf(false) }
+    var foldersExpanded by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("syncthing_monitor_screen"),
@@ -94,18 +103,36 @@ fun SyncthingScreen(
                             item { EmptyStatusCard("No devices reported") }
                         } else {
                             itemsIndexed(
-                                items = snapshot.devices,
+                                items = snapshot.devices.collapsiblePreview(devicesExpanded, LIST_PREVIEW_COUNT),
                                 key = { index, device -> "$index:${device.id}" },
                             ) { _, device -> DeviceCard(device) }
+                            item {
+                                CollapsibleListToggle(
+                                    totalCount = snapshot.devices.size,
+                                    previewCount = LIST_PREVIEW_COUNT,
+                                    expanded = devicesExpanded,
+                                    onToggle = { devicesExpanded = !devicesExpanded },
+                                    tag = "syncthing_devices_toggle",
+                                )
+                            }
                         }
                         item { SectionTitle("Folders") }
                         if (snapshot.folders.isEmpty()) {
                             item { EmptyStatusCard("No folders reported") }
                         } else {
                             itemsIndexed(
-                                items = snapshot.folders,
+                                items = snapshot.folders.collapsiblePreview(foldersExpanded, LIST_PREVIEW_COUNT),
                                 key = { index, folder -> "$index:${folder.id}" },
                             ) { _, folder -> FolderCard(folder, snapshot.displayedLastSyncAt) }
+                            item {
+                                CollapsibleListToggle(
+                                    totalCount = snapshot.folders.size,
+                                    previewCount = LIST_PREVIEW_COUNT,
+                                    expanded = foldersExpanded,
+                                    onToggle = { foldersExpanded = !foldersExpanded },
+                                    tag = "syncthing_folders_toggle",
+                                )
+                            }
                         }
                     }
                 }

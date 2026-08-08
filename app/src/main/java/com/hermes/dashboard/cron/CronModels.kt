@@ -25,6 +25,7 @@ data class CronSnapshot(
 
 @Serializable
 data class CronJob(
+    val id: String = "",
     val name: String = "Unnamed job",
     val schedule: CronSchedule? = null,
     val enabled: Boolean? = null,
@@ -63,6 +64,12 @@ data class CronJob(
             ?: status.takeIf { it.isNotBlank() && it != "unknown" }
             ?: "No result reported"
 }
+
+@Serializable
+data class CronDeleteResponse(
+    val deleted: Boolean = false,
+    val id: String? = null,
+)
 
 @Serializable(with = CronScheduleSerializer::class)
 data class CronSchedule(
