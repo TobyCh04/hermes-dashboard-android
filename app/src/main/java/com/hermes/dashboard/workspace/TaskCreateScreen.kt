@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -222,22 +223,11 @@ fun TaskCreateScreen(
         }
 
         item {
-            OutlinedTextField(
-                value = draft.requiredVerifications,
-                onValueChange = { updateDraft(draft.copy(requiredVerifications = it)) },
-                label = { Text("Required verifications") },
-                supportingText = {
-                    Text(
-                        validation.errors["requiredVerifications"]
-                            ?: "Comma- or line-separated coordinator verification names.",
-                        color = if (attempted && validation.errors.containsKey("requiredVerifications")) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
+            VerificationPicker(
+                selected = draft.requiredVerifications,
+                error = validation.errors["requiredVerifications"],
+                showError = attempted,
+                onSelected = { updateDraft(draft.copy(requiredVerifications = it)) },
             )
         }
 
@@ -531,6 +521,69 @@ private fun ReasoningPicker(
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun VerificationPicker(
+    selected: List<String>,
+    error: String?,
+    showError: Boolean,
+    onSelected: (List<String>) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("verification_picker"),
+        ) {
+            Text(
+                if (selected.isEmpty()) {
+                    "Choose required verifications"
+                } else {
+                    "${selected.size} selected • ${selected.joinToString()}"
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            REQUIRED_VERIFICATION_OPTIONS.forEach { verification ->
+                val checked = verification in selected
+                DropdownMenuItem(
+                    text = { Text(verification) },
+                    leadingIcon = {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = null,
+                        )
+                    },
+                    onClick = { onSelected(toggleRequiredVerification(selected, verification)) },
+                    modifier = Modifier.testTag("verification_option_${verification.replace(' ', '_')}"),
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Done") },
+                onClick = { expanded = false },
+                modifier = Modifier.testTag("verification_picker_done"),
+            )
+        }
+    }
+    Text("Required verifications", style = MaterialTheme.typography.labelSmall)
+    Text(
+        error ?: "Select every coordinator gate the worker must report before approval.",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (showError && error != null) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
     )
 }
 

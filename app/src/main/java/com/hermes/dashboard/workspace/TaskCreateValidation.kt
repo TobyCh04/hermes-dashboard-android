@@ -1,5 +1,12 @@
 package com.hermes.dashboard.workspace
 
+internal val REQUIRED_VERIFICATION_OPTIONS = listOf(
+    "frontend_build",
+    "pytest",
+    "py_compile",
+    "git diff --check",
+)
+
 data class TaskCreateDraft(
     val title: String = "",
     val description: String = "",
@@ -7,7 +14,7 @@ data class TaskCreateDraft(
     val workerId: String = "",
     val modelId: String = "",
     val reasoningLevel: String = "",
-    val requiredVerifications: String = "py_compile",
+    val requiredVerifications: List<String> = listOf("py_compile"),
     val maxAttempts: String = "1",
     val dependencyIds: List<String> = emptyList(),
 )
@@ -70,7 +77,6 @@ fun validateTaskCreateDraft(
     }
 
     val verificationNames = draft.requiredVerifications
-        .split(',', '\n')
         .map(String::trim)
         .filter(String::isNotEmpty)
     if (verificationNames.isEmpty()) {
@@ -92,4 +98,10 @@ fun validateTaskCreateDraft(
         attempts = attempts,
         errors = errors,
     )
+}
+
+internal fun toggleRequiredVerification(current: List<String>, verification: String): List<String> {
+    val next = if (verification in current) current - verification else current + verification
+    val optionOrder = REQUIRED_VERIFICATION_OPTIONS.withIndex().associate { (index, name) -> name to index }
+    return next.distinct().sortedBy { optionOrder[it] ?: Int.MAX_VALUE }
 }

@@ -157,4 +157,58 @@ class TaskCreateScreenTest {
             assertEquals("max", submitted?.reasoningLevel)
         }
     }
+
+    @Test
+    fun verificationSelectorSubmitsMultipleCatalogChoices() {
+        val project = ProjectSummary(
+            id = "project_1",
+            name = "Mobile workspace project",
+            status = "in_progress",
+            repository = "C:/server/repo",
+            worktree = "C:/server/worktree",
+            missionId = "mission_1",
+        )
+        val worker = Worker(
+            id = "worker_1",
+            name = "Mini PC",
+            machine = "mini-pc",
+        )
+        val now = System.currentTimeMillis()
+        var submitted: TaskCreateRequest? = null
+
+        composeRule.setContent {
+            AppTheme {
+                Box(Modifier.width(400.dp).height(900.dp)) {
+                    TaskCreateScreen(
+                        initialProject = project,
+                        projectsState = ReadState.Data(
+                            ProjectsResponse(projects = listOf(project)),
+                            fetchedAtMillis = now,
+                        ),
+                        workersState = ReadState.Data(listOf(worker), fetchedAtMillis = now),
+                        tasksState = ReadState.Data(emptyList(), fetchedAtMillis = now),
+                        mutation = MutationUiState(),
+                        initialTitle = "Add verification selector",
+                        initialDescription = "Submit every selected verification gate.",
+                        onRefresh = {},
+                        onSubmit = { submitted = it },
+                        onTaskCreated = {},
+                    )
+                }
+            }
+        }
+
+        val screen = composeRule.onNodeWithTag("task_create_screen")
+        screen.performScrollToNode(hasTestTag("verification_picker"))
+        composeRule.onNodeWithTag("verification_picker").performClick()
+        composeRule.onNodeWithTag("verification_option_frontend_build").performClick()
+        composeRule.onNodeWithTag("verification_picker_done").performClick()
+
+        screen.performScrollToNode(hasTestTag("create_task_button"))
+        composeRule.onNodeWithTag("create_task_button").performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(listOf("frontend_build", "py_compile"), submitted?.requiredVerifications)
+        }
+    }
 }

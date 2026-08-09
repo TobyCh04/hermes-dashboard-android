@@ -14,7 +14,7 @@ class TaskCreateValidationTest {
                 description = "",
                 projectId = "missing-project",
                 workerId = "missing-worker",
-                requiredVerifications = "py_compile, py_compile",
+                requiredVerifications = listOf("py_compile", "py_compile"),
                 maxAttempts = "0",
             ),
             projects = emptyList(),
@@ -52,7 +52,7 @@ class TaskCreateValidationTest {
             workerId = worker.id,
             modelId = "openai-codex::gpt-5.6-sol",
             reasoningLevel = "max",
-            requiredVerifications = "py_compile, android_unit_tests",
+            requiredVerifications = listOf("py_compile", "android_unit_tests"),
             maxAttempts = "3",
         )
 
@@ -69,5 +69,14 @@ class TaskCreateValidationTest {
         assertEquals("max", request.reasoningLevel)
         assertEquals(listOf("py_compile", "android_unit_tests"), request.requiredVerifications)
         assertEquals("android-create-1", request.idempotencyKey)
+    }
+
+    @Test
+    fun verificationSelectionSupportsMultipleCatalogChoicesInDisplayOrder() {
+        assertEquals(listOf("py_compile"), TaskCreateDraft().requiredVerifications)
+
+        val selected = toggleRequiredVerification(listOf("py_compile"), "frontend_build")
+        assertEquals(listOf("frontend_build", "py_compile"), selected)
+        assertEquals(listOf("frontend_build"), toggleRequiredVerification(selected, "py_compile"))
     }
 }
