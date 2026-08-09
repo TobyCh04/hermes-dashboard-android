@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,8 @@ import com.hermes.dashboard.syncthing.SyncthingSnapshot
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private const val WORKSPACE_ROUTE = "workspace"
 private const val PROJECT_ROUTE = "workspace/project/{projectId}"
@@ -65,6 +68,7 @@ private const val TASK_ROUTE = "workspace/task/{taskId}"
 private const val CRON_ROUTE = "cron"
 private const val SYNCTHING_ROUTE = "syncthing"
 private const val WIDE_NAVIGATION_THRESHOLD_DP = 720
+private const val PLAN_REFRESH_INTERVAL_MILLIS = 3_000L
 
 data class WorkspaceActions(
     val refreshWorkspace: () -> Unit = {},
@@ -139,7 +143,7 @@ fun WorkspaceDashboard(
     }
     val title = when (route) {
         PROJECT_ROUTE -> "Mission board"
-        PROJECT_PLAN_ROUTE -> "Edit project plan"
+        PROJECT_PLAN_ROUTE -> "Project plan"
         TASK_CREATE_ROUTE -> "Create task"
         APPROVAL_ROUTE -> "Approval inbox"
         TASK_ROUTE -> "Task detail"
@@ -364,7 +368,15 @@ private fun WorkspaceNavHost(
         composable(PROJECT_PLAN_ROUTE) { entry ->
             val projectId = entry.arguments?.getString("projectId").orEmpty()
             val project = uiState.projects.valueOrNull()?.projects?.firstOrNull { it.id == projectId }
-            LaunchedEffect(projectId) { actions.loadProjectPlan(projectId) }
+            // Track plan progress like the web plan dialog: poll the coordinator plan
+            // while this screen is visible so linked task statuses stay live.
+            LaunchedEffect(projectId) {
+                actions.loadProjectPlan(projectId)
+                while (isActive) {
+                    delay(PLAN_REFRESH_INTERVAL_MILLIS)
+                    actions.refreshProjectPlan(projectId)
+                }
+            }
             ProjectPlanScreen(
                 projectId = projectId,
                 fallbackProject = project,
@@ -400,8 +412,21 @@ private fun WorkspaceNavHost(
             val phaseKey = entry.arguments?.getString("phaseKey")
             val stepId = entry.arguments?.getString("stepId")?.toIntOrNull()
             val planStep = phaseKey?.let { key ->
-                uiState.projectPlans[projectId]?.valueOrNull()?.project?.details?.get(key)
+                uiState.projectPlans[projectId]?.valueOrNull()?.project?.details
+                    ?.toPlanDetails()?.get(key)
                     ?.steps?.firstOrNull { it.id == stepId }
+            }
+            // Steps for the optional picker: projects-list plan details, overlaid with
+            // any fresher plans already loaded by the plan screen.
+            val planDetailsByProject = remember(uiState.projects, uiState.projectPlans) {
+                val byProject = uiState.projects.valueOrNull()?.projects
+                    .orEmpty()
+                    .associate { it.id to it.details.toPlanDetails() }
+                    .toMutableMap()
+                uiState.projectPlans.forEach { (id, state) ->
+                    state.valueOrNull()?.let { plan -> byProject[id] = plan.project.details.toPlanDetails() }
+                }
+                byProject.toMap()
             }
             TaskCreateScreen(
                 initialProject = project,
@@ -409,6 +434,7 @@ private fun WorkspaceNavHost(
                 workersState = uiState.workers,
                 tasksState = uiState.tasks,
                 mutation = uiState.mutation,
+                planDetailsByProject = planDetailsByProject,
                 onRefresh = {
                     actions.refreshProjects()
                     actions.refreshWorkers()
@@ -420,6 +446,9 @@ private fun WorkspaceNavHost(
                     } else {
                         actions.createTask(request)
                     }
+                },
+                onSubmitFromStep = { stepProjectId, stepPhaseKey, planStepId, request ->
+                    actions.createTaskFromPlan(stepProjectId, stepPhaseKey, planStepId, request)
                 },
                 onTaskCreated = { taskId ->
                     actions.clearMutationMessage()
@@ -441,6 +470,7 @@ private fun WorkspaceNavHost(
                 onOpenTask = { taskId ->
                     navController.navigate("workspace/task/${Uri.encode(taskId)}")
                 },
+                endpointOrigin = uiState.endpointOrigin,
             )
         }
         composable(TASK_ROUTE) { entry ->

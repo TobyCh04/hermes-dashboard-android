@@ -1,6 +1,7 @@
 package com.hermes.dashboard.workspace
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -37,6 +38,27 @@ class WorkspaceRepositoryTest {
             assertEquals("/api/control-plane/missions", server.takeRequest().path)
             assertEquals("/api/control-plane/tasks", server.takeRequest().path)
             assertEquals("/api/control-plane/workers", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun arbitraryProjectDetailsDoNotRejectTheWholeProjectsResponse() = runTest {
+        val server = MockWebServer()
+        server.enqueue(jsonResponse(ARBITRARY_PROJECT_DETAILS_JSON))
+        server.start()
+
+        try {
+            val repository = RetrofitWorkspaceRepository(origin(server))
+
+            val projects = repository.loadProjects()
+            val project = projects.projects.single()
+
+            assertEquals("Personal Life Design Skill", project.name)
+            assertEquals("Stanford d.school life design", project.details["method"]?.jsonPrimitive?.content)
+            assertTrue(project.details.containsKey("principles"))
+            assertTrue(project.details.toPlanDetails().isEmpty())
         } finally {
             server.shutdown()
         }
@@ -140,6 +162,24 @@ class WorkspaceRepositoryTest {
                 "execution": {"task_count": 5, "active_task_count": 1, "latest_task": null},
                 "plan_sync": {"status": "synced", "source": "markdown", "sha256": "abc"},
                 "future_field": "ignored"
+              }]
+            }
+        """.trimIndent()
+
+        private val ARBITRARY_PROJECT_DETAILS_JSON = """
+            {
+              "schema_version": 1,
+              "updated_at": "2026-08-08T15:44:27Z",
+              "projects": [{
+                "project_id": "personal-life-design-skill",
+                "name": "Personal Life Design Skill",
+                "status": "pending",
+                "progress": 0,
+                "details": {
+                  "method": "Stanford d.school life design",
+                  "format": "Socratic follow-up",
+                  "principles": ["prototype before committing", "generate alternatives"]
+                }
               }]
             }
         """.trimIndent()

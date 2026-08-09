@@ -2,8 +2,13 @@ package com.hermes.dashboard.workspace
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 
 @Serializable
 data class ProjectsResponse(
@@ -32,6 +37,63 @@ data class PlanStep(
     @SerialName("task_missing") val taskMissing: Boolean = false,
 )
 
+private val projectDetailsJson = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    explicitNulls = false
+}
+
+/**
+ * The coordinator's `details` field is extensible project metadata. Only entries
+ * with the plan-phase shape belong in the Android plan editor; other entries must
+ * remain opaque instead of making the whole projects response undecodable. A
+ * `status` field by itself is not enough because unrelated metadata can also have
+ * status; plan entries are recognized only under the coordinator's phase-prefixed
+ * keys. Legacy empty phases remain accepted under that reserved namespace.
+ */
+private fun JsonElement.asPlanPhaseOrNull(key: String): PlanPhase? {
+    val objectValue = this as? JsonObject ?: return null
+    val hasStatus = objectValue["status"] is JsonPrimitive
+    val hasSteps = objectValue["steps"] is JsonArray
+    val phasePrefixedKey = key.startsWith("phase", ignoreCase = true)
+    if (!phasePrefixedKey || (!hasSteps && !hasStatus)) return null
+    return runCatching {
+        projectDetailsJson.decodeFromJsonElement<PlanPhase>(objectValue)
+    }.getOrNull()
+}
+
+internal fun JsonObject.toPlanDetails(): PlanDetails =
+    entries.mapNotNull { (key, value) ->
+        value.asPlanPhaseOrNull(key)?.let { key to it }
+    }.toMap()
+
+internal fun PlanDetails.toJsonObject(): JsonObject = JsonObject(
+    mapValues { (_, phase) ->
+        JsonObject(
+            mapOf(
+                "status" to JsonPrimitive(phase.status),
+                "steps" to JsonArray(
+                    phase.steps.map { step -> projectDetailsJson.encodeToJsonElement(step) },
+                ),
+            ),
+        )
+    },
+)
+
+/**
+ * Replace only recognized plan-phase entries while retaining arbitrary metadata.
+ * This prevents a plan save from deleting fields such as `method`, `format`, or
+ * `principles` that the Android plan editor does not understand.
+ */
+internal fun JsonObject.withPlanDetails(planDetails: PlanDetails): JsonObject {
+    val preserved = entries
+        .filterNot { (key, value) -> value.asPlanPhaseOrNull(key) != null }
+        .associate { it.key to it.value }
+        .toMutableMap()
+    preserved.putAll(planDetails.toJsonObject())
+    return JsonObject(preserved)
+}
+
 @Serializable
 data class ProjectSummary(
     @SerialName("project_id") val id: String,
@@ -48,7 +110,7 @@ data class ProjectSummary(
     @SerialName("mission_id") val missionId: String? = null,
     val execution: ProjectExecution = ProjectExecution(),
     @SerialName("plan_sync") val planSync: PlanSync? = null,
-    val details: PlanDetails = emptyMap(),
+    val details: JsonObject = JsonObject(emptyMap()),
 )
 
 @Serializable
@@ -359,7 +421,7 @@ data class ProjectPlanUpdateRequest(
     val progress: Int? = null,
     val deadline: String? = null,
     val category: String? = null,
-    val details: PlanDetails? = null,
+    val details: JsonObject? = null,
     @SerialName("_source_sha256") val sourceSha256: String,
     @SerialName("_idempotency_key") val idempotencyKey: String,
 )
@@ -376,12 +438,39 @@ fun ProjectPlanResponse.linkTaskToStep(
     phaseKey: String,
     stepId: Int,
     task: WorkspaceTask,
-): ProjectPlanUpdateRequest = updateTaskLink(
-    phaseKey = phaseKey,
-    stepId = stepId,
-    taskId = task.id,
-    stepStatus = "in_progress",
-)
+): ProjectPlanUpdateRequest {
+    requireTaskCreationStep(phaseKey, stepId)
+    return updateTaskLink(
+        phaseKey = phaseKey,
+        stepId = stepId,
+        taskId = task.id,
+        stepStatus = task.status.toPlanStepStatus(),
+    )
+}
+
+internal fun ProjectPlanResponse.requireTaskCreationStep(phaseKey: String, stepId: Int): PlanStep {
+    val phase = project.details.toPlanDetails()[phaseKey]
+        ?: error("Plan phase not found: $phaseKey")
+    val step = phase.steps.firstOrNull { it.id == stepId }
+        ?: error("Plan step not found: $phaseKey/$stepId")
+    check(step.taskId.isNullOrBlank()) {
+        "Plan step is already linked to task ${step.taskId}"
+    }
+    check(step.status.lowercase() !in setOf("completed", "complete", "done")) {
+        "Completed plan steps cannot create new tasks"
+    }
+    return step
+}
+
+/** Mirrors the coordinator's task-to-plan projection so a saved link does not
+ * immediately change status again on the next refresh. */
+internal fun String.toPlanStepStatus(): String = when (trim().lowercase()) {
+    "ready", "blocked" -> "pending"
+    "in_progress", "waiting_for_clarification", "waiting_for_approval", "review" -> "in_progress"
+    "done" -> "completed"
+    "failed", "cancelled", "canceled" -> "blocked"
+    else -> "pending"
+}
 
 fun ProjectPlanResponse.unlinkTaskFromStep(
     phaseKey: String,
@@ -399,9 +488,10 @@ private fun ProjectPlanResponse.updateTaskLink(
     taskId: String?,
     stepStatus: String,
 ): ProjectPlanUpdateRequest {
-    val phase = project.details[phaseKey] ?: error("Plan phase not found: $phaseKey")
+    val projectPlanDetails = project.details.toPlanDetails()
+    val phase = projectPlanDetails[phaseKey] ?: error("Plan phase not found: $phaseKey")
     check(phase.steps.any { it.id == stepId }) { "Plan step not found: $phaseKey/$stepId" }
-    val details = project.details.mapValues { (key, currentPhase) ->
+    val updatedPlanDetails = projectPlanDetails.mapValues { (key, currentPhase) ->
         if (key != phaseKey) {
             currentPhase.toPersisted()
         } else {
@@ -430,13 +520,32 @@ private fun ProjectPlanResponse.updateTaskLink(
         nextStep = project.nextStep,
         deadline = project.deadline,
         category = project.category,
-        details = details,
+        details = project.details.withPlanDetails(updatedPlanDetails),
         sourceSha256 = requireNotNull(sync.sha256) { "Plan revision is missing" },
         idempotencyKey = newIdempotencyKey("project-plan-link"),
     )
 }
 
 fun PlanDetails.toPersisted(): PlanDetails = mapValues { (_, phase) -> phase.toPersisted() }
+
+/**
+ * Applies coordinator-joined task fields to a local draft without replacing any
+ * persisted plan content. Phase keys and step IDs are the stable join boundary.
+ */
+internal fun PlanDetails.mergeTaskProjectionsFrom(incoming: PlanDetails): PlanDetails =
+    mapValues { (phaseKey, localPhase) ->
+        val incomingSteps = incoming[phaseKey]?.steps.orEmpty().associateBy(PlanStep::id)
+        localPhase.copy(
+            steps = localPhase.steps.map { localStep ->
+                val incomingStep = incomingSteps[localStep.id] ?: return@map localStep
+                localStep.copy(
+                    taskStatus = incomingStep.taskStatus,
+                    taskTitle = incomingStep.taskTitle,
+                    taskMissing = incomingStep.taskMissing,
+                )
+            },
+        )
+    }
 
 fun PlanPhase.toPersisted(): PlanPhase = copy(steps = steps.map(PlanStep::toPersisted))
 

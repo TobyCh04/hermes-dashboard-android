@@ -45,6 +45,8 @@ fun TaskCreateScreen(
     initialTitle: String = "",
     initialDescription: String = "",
     fromPlanStepLabel: String? = null,
+    planDetailsByProject: Map<String, PlanDetails> = emptyMap(),
+    onSubmitFromStep: (String, String, Int, TaskCreateRequest) -> Unit = { _, _, _, _ -> },
 ) {
     val projects = projectsState.valueOrNull()?.projects.orEmpty()
     val workers = workersState.valueOrNull().orEmpty()
@@ -62,7 +64,20 @@ fun TaskCreateScreen(
         mutableStateOf(newIdempotencyKey("create-task"))
     }
     var attempted by rememberSaveable(initialProject?.id) { mutableStateOf(false) }
+    var selectedStepKey by rememberSaveable(initialProject?.id) { mutableStateOf<String?>(null) }
     val validation = validateTaskCreateDraft(draft, projects, workers)
+    val preferredWorker = preferredTaskWorker(workers)
+    val selectedWorker = workers.firstOrNull { it.id == draft.workerId }
+    val modelCatalog = selectedWorker?.modelCatalog() ?: WorkerModelCatalog()
+    val stepChoices = planDetailsByProject[draft.projectId].orEmpty()
+        .flatMap { (phaseKey, phase) ->
+            phase.steps
+                .filterNot { step -> step.status.trim().lowercase() == "completed" }
+                .map { step -> PlanStepChoice(phaseKey, step) }
+        }
+    val selectedStepChoice = selectedStepKey?.let { key ->
+        stepChoices.firstOrNull { it.key == key }
+    }
 
     LaunchedEffect(mutation.lastCreatedTaskId) {
         mutation.lastCreatedTaskId?.let(onTaskCreated)
@@ -72,6 +87,18 @@ fun TaskCreateScreen(
         draft = next
         attempted = false
         idempotencyKey = newIdempotencyKey("create-task")
+    }
+
+    LaunchedEffect(draft.workerId, preferredWorker?.id) {
+        if (draft.workerId.isBlank() && preferredWorker != null) {
+            updateDraft(draft.selectWorker(preferredWorker))
+        }
+    }
+
+    LaunchedEffect(selectedWorker?.id, modelCatalog) {
+        val sanitized = selectedWorker?.let(draft::selectWorker)
+            ?: draft.copy(modelId = "", reasoningLevel = "")
+        if (sanitized != draft) updateDraft(sanitized)
     }
 
     LazyColumn(
@@ -115,18 +142,61 @@ fun TaskCreateScreen(
             ProjectPicker(
                 selected = projects.firstOrNull { it.id == draft.projectId },
                 projects = projects,
-                onSelected = { project -> updateDraft(draft.copy(projectId = project.id)) },
+                onSelected = { project ->
+                    selectedStepKey = null
+                    updateDraft(draft.copy(projectId = project.id))
+                },
             )
             FieldError(validation.errors["project"], attempted)
         }
 
+        if (fromPlanStepLabel == null && stepChoices.isNotEmpty()) {
+            item {
+                PlanStepPicker(
+                    choices = stepChoices,
+                    selected = selectedStepChoice,
+                    onSelected = { choice ->
+                        if (choice == null) {
+                            selectedStepKey = null
+                        } else {
+                            selectedStepKey = choice.key
+                            updateDraft(
+                                draft.copy(
+                                    title = choice.step.name,
+                                    description = choice.step.notes.orEmpty(),
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
         item {
             WorkerPicker(
-                selected = workers.firstOrNull { it.id == draft.workerId },
+                selected = selectedWorker,
                 workers = workers,
-                onSelected = { worker -> updateDraft(draft.copy(workerId = worker.id)) },
+                onSelected = { worker -> updateDraft(draft.selectWorker(worker)) },
             )
             FieldError(validation.errors["worker"], attempted)
+        }
+
+        item {
+            ModelPicker(
+                worker = selectedWorker,
+                models = modelCatalog.models,
+                selected = modelCatalog.models.firstOrNull { it.id == draft.modelId },
+                onSelected = { model -> updateDraft(draft.copy(modelId = model?.id.orEmpty())) },
+            )
+        }
+
+        item {
+            ReasoningPicker(
+                worker = selectedWorker,
+                levels = modelCatalog.reasoningLevels,
+                selected = draft.reasoningLevel.takeIf(modelCatalog.reasoningLevels::contains),
+                onSelected = { level -> updateDraft(draft.copy(reasoningLevel = level.orEmpty())) },
+            )
         }
 
         item {
@@ -226,7 +296,16 @@ fun TaskCreateScreen(
             Button(
                 onClick = {
                     attempted = true
-                    if (validation.isValid) onSubmit(validation.toRequest(idempotencyKey))
+                    val projectId = validation.project?.id
+                    if (validation.isValid && projectId != null) {
+                        val request = validation.toRequest(idempotencyKey)
+                        val choice = selectedStepChoice
+                        if (fromPlanStepLabel == null && choice != null) {
+                            onSubmitFromStep(projectId, choice.phaseKey, choice.step.id, request)
+                        } else {
+                            onSubmit(request)
+                        }
+                    }
                 },
                 enabled = mutation.isOnline && !mutation.isBusy,
                 modifier = Modifier
@@ -298,10 +377,12 @@ private fun WorkerPicker(
     Box(modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("worker_picker"),
         ) {
             Text(
-                selected?.let { "${it.name} • ${it.machine ?: "no machine"}" } ?: "Choose worker",
+                selected?.let(::workerPickerLabel) ?: "Choose worker",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -330,6 +411,208 @@ private fun WorkerPicker(
         }
     }
     Text("Target worker", style = MaterialTheme.typography.labelSmall)
+}
+
+private fun workerPickerLabel(worker: Worker): String =
+    "${worker.name} • ${worker.machine ?: "no machine"}"
+
+@Composable
+private fun ModelPicker(
+    worker: Worker?,
+    models: List<WorkerModelOption>,
+    selected: WorkerModelOption?,
+    onSelected: (WorkerModelOption?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val enabled = worker != null && models.isNotEmpty()
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("model_picker"),
+        ) {
+            Text(
+                selected?.label ?: "Worker default",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            DropdownMenuItem(
+                text = { Text("Worker default") },
+                onClick = {
+                    expanded = false
+                    onSelected(null)
+                },
+            )
+            models.forEach { model ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            model.label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelected(model)
+                    },
+                )
+            }
+        }
+    }
+    Text("Model", style = MaterialTheme.typography.labelSmall)
+    Text(
+        when {
+            worker == null -> "Choose a worker to load its model catalog."
+            models.isEmpty() -> "No approved model catalog is available from this worker."
+            else -> "${models.size} models detected on ${worker.name}."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun ReasoningPicker(
+    worker: Worker?,
+    levels: List<String>,
+    selected: String?,
+    onSelected: (String?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val enabled = worker != null && levels.isNotEmpty()
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("reasoning_picker"),
+        ) {
+            Text(selected ?: "Worker default")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            DropdownMenuItem(
+                text = { Text("Worker default") },
+                onClick = {
+                    expanded = false
+                    onSelected(null)
+                },
+            )
+            levels.forEach { level ->
+                DropdownMenuItem(
+                    text = { Text(level) },
+                    onClick = {
+                        expanded = false
+                        onSelected(level)
+                    },
+                )
+            }
+        }
+    }
+    Text("Reasoning level", style = MaterialTheme.typography.labelSmall)
+    Text(
+        if (worker != null && levels.isNotEmpty()) {
+            "Applied to this task only; the worker's global profile is unchanged."
+        } else {
+            "No reasoning catalog is available from the selected worker."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** A selectable plan step for the task-create picker: fills title and instructions. */
+data class PlanStepChoice(
+    val phaseKey: String,
+    val step: PlanStep,
+) {
+    val key: String
+        get() = "$phaseKey|${step.id}"
+
+    val isLinked: Boolean
+        get() = !step.taskId.isNullOrBlank()
+
+    val label: String
+        get() = "${planPhaseLabel(phaseKey)} — ${step.name}"
+}
+
+/** Human label for a plan phase key, mirroring the web plan dialog's phaseLabel. */
+internal fun planPhaseLabel(key: String): String {
+    val stripped = key
+        .replace(Regex("^phase\\d+_?", RegexOption.IGNORE_CASE), "")
+        .replace('_', ' ')
+        .trim()
+    if (stripped.isEmpty()) return key
+    return Regex("\\b\\w").replace(stripped) { match -> match.value.uppercase() }
+}
+
+@Composable
+private fun PlanStepPicker(
+    choices: List<PlanStepChoice>,
+    selected: PlanStepChoice?,
+    onSelected: (PlanStepChoice?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("plan_step_picker"),
+        ) {
+            Text(
+                selected?.label ?: "No plan step — manual title",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            DropdownMenuItem(
+                text = { Text("No plan step — manual title") },
+                onClick = {
+                    expanded = false
+                    onSelected(null)
+                },
+            )
+            choices.forEach { choice ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (choice.isLinked) "${choice.label} • task linked" else choice.label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    enabled = !choice.isLinked,
+                    onClick = {
+                        expanded = false
+                        onSelected(choice)
+                    },
+                )
+            }
+        }
+    }
+    Text(
+        "Plan step (optional): fills the title and instructions from the step, and links the new task back to it",
+        style = MaterialTheme.typography.labelSmall,
+    )
 }
 
 @Composable

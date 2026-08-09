@@ -50,6 +50,8 @@ class TaskCreateValidationTest {
             description = "  Preserve human review  ",
             projectId = project.id,
             workerId = worker.id,
+            modelId = "openai-codex::gpt-5.6-sol",
+            reasoningLevel = "max",
             requiredVerifications = "py_compile, android_unit_tests",
             maxAttempts = "3",
         )
@@ -63,6 +65,8 @@ class TaskCreateValidationTest {
         assertEquals("feat/mobile", request.branch)
         assertEquals("mini", request.machine)
         assertEquals("mission-1", request.missionId)
+        assertEquals("openai-codex::gpt-5.6-sol", request.model)
+        assertEquals("max", request.reasoningLevel)
         assertEquals(listOf("py_compile", "android_unit_tests"), request.requiredVerifications)
         assertEquals("android-create-1", request.idempotencyKey)
     }

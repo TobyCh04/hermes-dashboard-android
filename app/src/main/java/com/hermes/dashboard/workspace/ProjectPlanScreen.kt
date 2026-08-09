@@ -13,7 +13,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.JsonObject
 
 private data class ProjectPlanDraft(
     val name: String,
@@ -35,6 +38,7 @@ private data class ProjectPlanDraft(
     val deadline: String,
     val category: String,
     val details: PlanDetails,
+    val rawDetails: JsonObject,
 ) {
     companion object {
         fun from(project: ProjectSummary?): ProjectPlanDraft = ProjectPlanDraft(
@@ -45,10 +49,30 @@ private data class ProjectPlanDraft(
             nextStep = project?.nextStep.orEmpty(),
             deadline = project?.deadline.orEmpty(),
             category = project?.category.orEmpty(),
-            details = project?.details.orEmpty(),
+            details = project?.details?.toPlanDetails().orEmpty(),
+            rawDetails = project?.details ?: JsonObject(emptyMap()),
         )
     }
 }
+
+/**
+ * Draft normalized the way a save round-trips through the coordinator: fields are
+ * trimmed like the save request does, and the live task projection (task status,
+ * title, missing flag) is stripped. Two drafts with the same normalized content
+ * differ only in whitespace or joined task fields, so this is how the screen tells
+ * its own save apart from an external plan change.
+ */
+private fun ProjectPlanDraft.normalizedForSyncComparison(): ProjectPlanDraft = copy(
+    name = name.trim(),
+    status = status.trim(),
+    progress = progress.trim(),
+    phase = phase.trim(),
+    nextStep = nextStep.trim(),
+    deadline = deadline.trim(),
+    category = category.trim(),
+    details = details.toPersisted(),
+    rawDetails = rawDetails.withPlanDetails(details.toPersisted()),
+)
 
 @Composable
 fun ProjectPlanScreen(
@@ -63,24 +87,55 @@ fun ProjectPlanScreen(
 ) {
     val plan = planState.valueOrNull()
     val sourceSha = plan?.sync?.sha256
-    val savedDraft = ProjectPlanDraft.from(plan?.project ?: fallbackProject)
     var draft by remember(projectId) {
         mutableStateOf(ProjectPlanDraft.from(plan?.project ?: fallbackProject))
     }
+    var dirty by remember(projectId) { mutableStateOf(false) }
+    var sourceChanged by remember(projectId) { mutableStateOf(false) }
+    var lastSeenSha by remember(projectId) { mutableStateOf<String?>(null) }
     var idempotencyKey by remember(projectId) {
         mutableStateOf(newIdempotencyKey("project-plan-save"))
     }
     var attempted by rememberSaveable(projectId) { mutableStateOf(false) }
 
-    LaunchedEffect(sourceSha) {
-        plan?.project?.let { project ->
-            draft = ProjectPlanDraft.from(project)
-            attempted = false
-            idempotencyKey = newIdempotencyKey("project-plan-save")
+    // Track plan progress like the web plan dialog: while the screen is clean, every
+    // polled plan snapshot is adopted. With unsaved edits, only joined task projection
+    // fields are merged so status/title/missing-state changes still flow in live without
+    // touching locally edited plan content. A plan-file revision change surfaces a reload
+    // warning; if its persisted content matches the draft, it is our own save landing.
+    LaunchedEffect(planState) {
+        val currentPlan = planState.valueOrNull() ?: return@LaunchedEffect
+        val sha = currentPlan.sync.sha256
+        val incoming = ProjectPlanDraft.from(currentPlan.project)
+        val revisionChanged = sha != null && sha != lastSeenSha
+        val draftWithLiveTaskProjection = draft.copy(
+            details = draft.details.mergeTaskProjectionsFrom(incoming.details),
+        )
+        lastSeenSha = sha
+        when {
+            !dirty -> {
+                draft = incoming
+                sourceChanged = false
+                attempted = false
+                idempotencyKey = newIdempotencyKey("project-plan-save")
+            }
+            revisionChanged &&
+                incoming.normalizedForSyncComparison() == draft.normalizedForSyncComparison() -> {
+                draft = incoming
+                dirty = false
+                sourceChanged = false
+                attempted = false
+                idempotencyKey = newIdempotencyKey("project-plan-save")
+            }
+            revisionChanged -> {
+                draft = draftWithLiveTaskProjection
+                sourceChanged = true
+            }
+            else -> draft = draftWithLiveTaskProjection
         }
     }
-    LaunchedEffect(sourceSha, draft) {
-        onDirtyChanged(sourceSha != null && draft != savedDraft)
+    LaunchedEffect(dirty, sourceSha) {
+        onDirtyChanged(dirty && sourceSha != null)
     }
 
     val progress = draft.progress.toIntOrNull()
@@ -93,6 +148,7 @@ fun ProjectPlanScreen(
 
     fun updateDraft(next: ProjectPlanDraft) {
         draft = next
+        dirty = true
         attempted = false
         idempotencyKey = newIdempotencyKey("project-plan-save")
     }
@@ -117,12 +173,12 @@ fun ProjectPlanScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "Edit project plan",
+                    "Project plan",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "Plan steps can carry detailed notes. When you create a task from a step, those notes become its instructions and the task link is synchronized back to the coordinator plan.",
+                    "Steps refresh live as their linked tasks progress. Step notes become task instructions when you create a task from a step, and the link is synchronized back to the coordinator plan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -153,13 +209,53 @@ fun ProjectPlanScreen(
             }
         }
 
+        if (sourceChanged) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("plan_source_changed_warning"),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "The plan changed on the server while you were editing. Reload it before saving to avoid overwriting the external change.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(
+                            onClick = {
+                                plan?.let { currentPlan ->
+                                    draft = ProjectPlanDraft.from(currentPlan.project)
+                                    lastSeenSha = currentPlan.sync.sha256
+                                }
+                                dirty = false
+                                sourceChanged = false
+                                attempted = false
+                                idempotencyKey = newIdempotencyKey("project-plan-save")
+                                onRefresh()
+                            },
+                        ) {
+                            Text("Reload plan")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { updateDraft(draft.copy(name = it)) },
                 label = { Text("Name") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("project_plan_name"),
             )
         }
         item {
@@ -321,7 +417,7 @@ fun ProjectPlanScreen(
             Button(
                 onClick = {
                     attempted = true
-                    if (validationError == null && sourceSha != null) {
+                    if (!sourceChanged && validationError == null && sourceSha != null) {
                         onSave(
                             ProjectPlanUpdateRequest(
                                 name = draft.name.trim(),
@@ -331,14 +427,17 @@ fun ProjectPlanScreen(
                                 nextStep = draft.nextStep.trim().ifBlank { null },
                                 deadline = draft.deadline.trim().ifBlank { null },
                                 category = draft.category.trim().ifBlank { null },
-                                details = draft.details.toPersisted(),
+                                details = draft.rawDetails.withPlanDetails(draft.details.toPersisted()),
                                 sourceSha256 = sourceSha,
                                 idempotencyKey = idempotencyKey,
                             ),
                         )
                     }
                 },
-                enabled = mutation.isOnline && !mutation.isBusy && sourceSha != null,
+                enabled = mutation.isOnline &&
+                    !mutation.isBusy &&
+                    sourceSha != null &&
+                    !sourceChanged,
                 modifier = Modifier.fillMaxWidth().testTag("save_project_plan"),
             ) { Text(if (mutation.isBusy) "Saving…" else "Save project plan") }
             OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
@@ -446,9 +545,17 @@ private fun PlanStepEditor(
             )
             step.taskId?.takeIf { it.isNotBlank() }?.let { taskId ->
                 Text(
-                    "Linked task: ${step.taskTitle ?: taskId} • ${step.taskStatus ?: "linked"}",
+                    text = if (step.taskMissing) {
+                        "Linked task missing on the coordinator"
+                    } else {
+                        "Linked task: ${step.taskTitle ?: taskId} • ${humanize(step.taskStatus ?: "linked")}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (step.taskMissing) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                 )
                 OutlinedButton(onClick = onUnlinkTask, modifier = Modifier.fillMaxWidth()) {
                     Text("Unlink task")

@@ -102,7 +102,7 @@ fun MissionBoardScreen(
                     onClick = onEditPlan,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Edit plan")
+                    Text("Plan")
                 }
                 Button(
                     onClick = onCreateTask,

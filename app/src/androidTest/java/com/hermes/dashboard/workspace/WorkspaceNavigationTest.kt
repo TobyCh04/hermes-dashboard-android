@@ -56,7 +56,7 @@ class WorkspaceNavigationTest {
         composeRule.onNodeWithTag("primary_navigation_bar").assertIsDisplayed()
         composeRule.onNodeWithText("Mobile workspace project").performClick()
         composeRule.onNodeWithTag("mission_board_screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Edit plan").performClick()
+        composeRule.onNodeWithText("Plan").performClick()
         composeRule.onNodeWithTag("project_plan_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("project_plan_screen")
             .performScrollToNode(hasTestTag("save_project_plan"))

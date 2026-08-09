@@ -3,6 +3,7 @@ package com.hermes.dashboard.workspace
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -33,6 +34,36 @@ class TaskMutationRepositoryTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test
+    fun createTaskOmitsNullBranchAndWorktreeButKeepsWorkerModelChoices() = runTest {
+        server.enqueue(MockResponse().setBody(taskJson()))
+
+        repository.createTask(
+            TaskCreateRequest(
+                title = "Catalog-backed task",
+                description = "Verify the exact mobile request body",
+                repository = "C:/repo",
+                machine = "mini",
+                branch = null,
+                worktree = null,
+                targetWorkerId = "worker-mini",
+                model = "openai-codex::gpt-5.6-sol",
+                reasoningLevel = "max",
+                idempotencyKey = "android-create-shape-1",
+            ),
+        )
+
+        val request = server.takeRequest()
+        val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        assertEquals("POST", request.method)
+        assertEquals("/api/control-plane/tasks", request.path)
+        assertFalse("branch" in body)
+        assertFalse("worktree" in body)
+        assertEquals("worker-mini", body.getValue("target_worker_id").jsonPrimitive.content)
+        assertEquals("openai-codex::gpt-5.6-sol", body.getValue("model").jsonPrimitive.content)
+        assertEquals("max", body.getValue("reasoning_level").jsonPrimitive.content)
     }
 
     @Test

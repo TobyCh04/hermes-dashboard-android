@@ -303,6 +303,7 @@ class WorkspaceViewModel(
                 // Read the current revision before creating the task so an old Android
                 // plan screen cannot create a task against an already-stale plan.
                 val currentPlan = active.loadProjectPlan(projectId)
+                currentPlan.requireTaskCreationStep(phaseKey, stepId)
                 val task = active.createTask(request)
                 try {
                     val linkRequest = currentPlan.linkTaskToStep(phaseKey, stepId, task)
