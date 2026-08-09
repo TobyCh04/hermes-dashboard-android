@@ -84,6 +84,7 @@ fun ProjectPlanScreen(
     onSave: (ProjectPlanUpdateRequest) -> Unit,
     onCreateTaskFromStep: (String, Int) -> Unit = { _, _ -> },
     onDirtyChanged: (Boolean) -> Unit = {},
+    onClearMutationMessage: () -> Unit = {},
 ) {
     val plan = planState.valueOrNull()
     val sourceSha = plan?.sync?.sha256
@@ -139,6 +140,8 @@ fun ProjectPlanScreen(
     }
 
     val progress = draft.progress.toIntOrNull()
+    val planConflict = mutation.conflict?.code == "stale_project_revision"
+    val hasSourceConflict = sourceChanged || planConflict
     val validationError = when {
         draft.name.isBlank() -> "Project name is required"
         progress == null || progress !in 0..100 -> "Progress must be an integer from 0 to 100"
@@ -162,6 +165,19 @@ fun ProjectPlanScreen(
         .maxOfOrNull { it.id }
         ?.plus(1)
         ?: 1
+
+    fun reloadPlan() {
+        plan?.let { currentPlan ->
+            draft = ProjectPlanDraft.from(currentPlan.project)
+            lastSeenSha = currentPlan.sync.sha256
+        }
+        dirty = false
+        sourceChanged = false
+        attempted = false
+        idempotencyKey = newIdempotencyKey("project-plan-save")
+        onClearMutationMessage()
+        onRefresh()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -209,7 +225,7 @@ fun ProjectPlanScreen(
             }
         }
 
-        if (sourceChanged) {
+        if (hasSourceConflict) {
             item {
                 Surface(
                     modifier = Modifier
@@ -227,19 +243,7 @@ fun ProjectPlanScreen(
                             "The plan changed on the server while you were editing. Reload it before saving to avoid overwriting the external change.",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        TextButton(
-                            onClick = {
-                                plan?.let { currentPlan ->
-                                    draft = ProjectPlanDraft.from(currentPlan.project)
-                                    lastSeenSha = currentPlan.sync.sha256
-                                }
-                                dirty = false
-                                sourceChanged = false
-                                attempted = false
-                                idempotencyKey = newIdempotencyKey("project-plan-save")
-                                onRefresh()
-                            },
-                        ) {
+                        TextButton(onClick = ::reloadPlan) {
                             Text("Reload plan")
                         }
                     }
@@ -417,7 +421,7 @@ fun ProjectPlanScreen(
             Button(
                 onClick = {
                     attempted = true
-                    if (!sourceChanged && validationError == null && sourceSha != null) {
+                    if (!hasSourceConflict && validationError == null && sourceSha != null) {
                         onSave(
                             ProjectPlanUpdateRequest(
                                 name = draft.name.trim(),
@@ -437,10 +441,10 @@ fun ProjectPlanScreen(
                 enabled = mutation.isOnline &&
                     !mutation.isBusy &&
                     sourceSha != null &&
-                    !sourceChanged,
+                    !hasSourceConflict,
                 modifier = Modifier.fillMaxWidth().testTag("save_project_plan"),
             ) { Text(if (mutation.isBusy) "Saving…" else "Save project plan") }
-            OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = ::reloadPlan, modifier = Modifier.fillMaxWidth()) {
                 Text("Reload plan")
             }
         }
@@ -563,7 +567,9 @@ private fun PlanStepEditor(
             }
             OutlinedButton(
                 onClick = onCreateTask,
-                enabled = step.name.isNotBlank() && step.taskId.isNullOrBlank(),
+                enabled = step.name.isNotBlank() &&
+                    step.taskId.isNullOrBlank() &&
+                    !step.status.isTerminalPlanStepStatus(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (step.taskId.isNullOrBlank()) "Create task from step" else "Task already linked")

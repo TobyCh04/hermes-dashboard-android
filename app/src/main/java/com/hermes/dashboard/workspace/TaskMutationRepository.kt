@@ -55,6 +55,9 @@ class MutationConflictException(
     override val message: String,
     val currentRevision: String?,
     val currentTask: WorkspaceTask?,
+    val expectedSha256: String? = null,
+    val currentSha256: String? = null,
+    val currentProject: ProjectSummary? = null,
 ) : IllegalStateException(message) {
     val displayMessage: String
         get() = buildString {
@@ -191,11 +194,17 @@ class TaskMutationRepository @OptIn(ExperimentalSerializationApi::class) constru
             val currentTask = detailObject["current_task"]?.let { element ->
                 runCatching { json.decodeFromJsonElement<WorkspaceTask>(element) }.getOrNull()
             }
+            val currentProject = detailObject["current_project"]?.let { element ->
+                runCatching { json.decodeFromJsonElement<ProjectSummary>(element) }.getOrNull()
+            }
             return MutationConflictException(
                 code = detailObject.string("code") ?: "server_conflict",
                 message = message,
                 currentRevision = detailObject.string("current_revision"),
                 currentTask = currentTask,
+                expectedSha256 = detailObject.string("expected_sha256"),
+                currentSha256 = detailObject.string("current_sha256"),
+                currentProject = currentProject,
             )
         }
         return MutationHttpException(error.code(), message)

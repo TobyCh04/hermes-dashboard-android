@@ -334,6 +334,16 @@ class WorkspaceViewModel(
             successMessage = "Project plan saved",
             block = { active -> active.updateProjectPlan(projectId, request) },
             onSuccess = { response -> applyProjectPlanResponse(projectId, response) },
+            onConflict = { active, conflict ->
+                if (conflict.currentProject != null) {
+                    applyProjectPlanConflict(projectId, conflict)
+                } else {
+                    val refreshed = runCatching { active.loadProjectPlan(projectId) }.getOrNull()
+                    if (active === mutationRepository && refreshed != null) {
+                        applyLoadedProjectPlan(projectId, refreshed)
+                    }
+                }
+            },
         )
     }
 
@@ -650,6 +660,7 @@ class WorkspaceViewModel(
         successMessage: String,
         block: suspend (TaskMutationRepository) -> T,
         onSuccess: (T) -> Unit = {},
+        onConflict: (suspend (TaskMutationRepository, MutationConflictException) -> Unit)? = null,
     ) {
         val active = mutationRepository
         if (active == null) {
@@ -697,7 +708,7 @@ class WorkspaceViewModel(
                 throw cancelled
             } catch (conflict: MutationConflictException) {
                 if (active !== mutationRepository || generation != repositoryGeneration) return@launch
-                conflict.currentTask?.let(::applyTask)
+                if (onConflict == null) conflict.currentTask?.let(::applyTask)
                 mutableUiState.update { state ->
                     state.copy(
                         mutation = state.mutation.copy(
@@ -707,6 +718,7 @@ class WorkspaceViewModel(
                         ),
                     )
                 }
+                onConflict?.invoke(active, conflict)
             } catch (error: Throwable) {
                 if (active !== mutationRepository || generation != repositoryGeneration) return@launch
                 val message = when (error) {
@@ -753,6 +765,48 @@ class WorkspaceViewModel(
                     ),
             )
         }
+    }
+
+    private fun applyProjectPlanConflict(projectId: String, conflict: MutationConflictException) {
+        val project = conflict.currentProject ?: return
+        mutableUiState.update { state ->
+            val previousPlan = state.projectPlans[projectId]?.valueOrNull()
+            val plan = ProjectPlanResponse(
+                project = project,
+                markdown = previousPlan?.markdown,
+                path = previousPlan?.path,
+                relativePath = previousPlan?.relativePath,
+                sync = PlanSync(
+                    status = "synced",
+                    source = previousPlan?.sync?.source,
+                    sha256 = conflict.currentSha256,
+                ),
+            )
+            state.withProjectPlan(projectId, plan)
+        }
+    }
+
+    private fun applyLoadedProjectPlan(projectId: String, plan: ProjectPlanResponse) {
+        mutableUiState.update { state -> state.withProjectPlan(projectId, plan) }
+    }
+
+    private fun WorkspaceUiState.withProjectPlan(
+        projectId: String,
+        plan: ProjectPlanResponse,
+    ): WorkspaceUiState {
+        val nextProjects = (projects as? ReadState.Data)?.let { current ->
+            current.copy(
+                value = current.value.copy(
+                    projects = current.value.projects.map { project ->
+                        if (project.id == projectId) plan.project else project
+                    },
+                ),
+            )
+        } ?: projects
+        return copy(
+            projects = nextProjects,
+            projectPlans = projectPlans + (projectId to ReadState.Data(plan, nowMillis())),
+        )
     }
 
     private fun applyTask(task: WorkspaceTask) {

@@ -72,7 +72,7 @@ fun TaskCreateScreen(
     val stepChoices = planDetailsByProject[draft.projectId].orEmpty()
         .flatMap { (phaseKey, phase) ->
             phase.steps
-                .filterNot { step -> step.status.trim().lowercase() == "completed" }
+                .filterNot { step -> step.status.isTerminalPlanStepStatus() }
                 .map { step -> PlanStepChoice(phaseKey, step) }
         }
     val selectedStepChoice = selectedStepKey?.let { key ->

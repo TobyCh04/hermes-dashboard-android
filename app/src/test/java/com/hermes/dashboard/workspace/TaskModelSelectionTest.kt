@@ -23,7 +23,7 @@ class TaskModelSelectionTest {
                             put("label", "gpt-5.6-sol · OpenAI Codex")
                         },
                     )
-                    add(buildJsonObject { put("id", "malformed-without-label") })
+                    add(buildJsonObject { put("label", "malformed-without-id") })
                 }
                 put("reasoning_levels", buildJsonArray {
                     add(kotlinx.serialization.json.JsonPrimitive("none"))
@@ -44,6 +44,45 @@ class TaskModelSelectionTest {
             worker.modelCatalog().models,
         )
         assertEquals(listOf("none", "max"), worker.modelCatalog().reasoningLevels)
+    }
+
+    @Test
+    fun workerModelCatalogKeepsProviderlessOpaqueIdsAndDerivesMissingLabels() {
+        val worker = Worker(
+            id = "worker-local",
+            name = "Local worker",
+            metadata = buildJsonObject {
+                putJsonArray("available_models") {
+                    add(
+                        buildJsonObject {
+                            put("id", "local-runtime::qwen3")
+                            put("provider", "")
+                            put("model", "qwen3")
+                            put("label", "Qwen 3 local")
+                        },
+                    )
+                    add(buildJsonObject { put("id", "opaque-local-model") })
+                }
+            },
+        )
+
+        assertEquals(
+            listOf(
+                WorkerModelOption(
+                    id = "local-runtime::qwen3",
+                    provider = "",
+                    model = "qwen3",
+                    label = "Qwen 3 local",
+                ),
+                WorkerModelOption(
+                    id = "opaque-local-model",
+                    provider = "",
+                    model = "opaque-local-model",
+                    label = "opaque-local-model",
+                ),
+            ),
+            worker.modelCatalog().models,
+        )
     }
 
     @Test

@@ -48,15 +48,20 @@ private val projectDetailsJson = Json {
  * with the plan-phase shape belong in the Android plan editor; other entries must
  * remain opaque instead of making the whole projects response undecodable. A
  * `status` field by itself is not enough because unrelated metadata can also have
- * status; plan entries are recognized only under the coordinator's phase-prefixed
- * keys. Legacy empty phases remain accepted under that reserved namespace.
+ * status. A plan entry must use the coordinator's numbered phase namespace and
+ * contain both persisted phase fields. Phase-level extension fields are merged back
+ * unchanged when Android saves the fields it understands.
  */
+private val projectPlanPhaseKey = Regex("^phase[-_]?\\d+(?:[-_].*)?$", RegexOption.IGNORE_CASE)
+
+private fun isProjectPlanPhaseKey(key: String): Boolean =
+    projectPlanPhaseKey.matches(key) || key == CRON_CONTROLS_PHASE_KEY
+
 private fun JsonElement.asPlanPhaseOrNull(key: String): PlanPhase? {
     val objectValue = this as? JsonObject ?: return null
     val hasStatus = objectValue["status"] is JsonPrimitive
     val hasSteps = objectValue["steps"] is JsonArray
-    val phasePrefixedKey = key.startsWith("phase", ignoreCase = true)
-    if (!phasePrefixedKey || (!hasSteps && !hasStatus)) return null
+    if (!isProjectPlanPhaseKey(key) || !hasStatus || !hasSteps) return null
     return runCatching {
         projectDetailsJson.decodeFromJsonElement<PlanPhase>(objectValue)
     }.getOrNull()
@@ -86,11 +91,21 @@ internal fun PlanDetails.toJsonObject(): JsonObject = JsonObject(
  * `principles` that the Android plan editor does not understand.
  */
 internal fun JsonObject.withPlanDetails(planDetails: PlanDetails): JsonObject {
+    val recognized = entries
+        .filter { (key, value) -> value.asPlanPhaseOrNull(key) != null }
+        .associate { it.key to it.value }
     val preserved = entries
-        .filterNot { (key, value) -> value.asPlanPhaseOrNull(key) != null }
+        .filterNot { it.key in recognized }
         .associate { it.key to it.value }
         .toMutableMap()
-    preserved.putAll(planDetails.toJsonObject())
+    planDetails.toJsonObject().forEach { (key, normalizedPhase) ->
+        val originalPhase = recognized[key] as? JsonObject
+        preserved[key] = if (originalPhase == null) {
+            normalizedPhase
+        } else {
+            JsonObject(originalPhase + (normalizedPhase as JsonObject))
+        }
+    }
     return JsonObject(preserved)
 }
 
@@ -456,11 +471,14 @@ internal fun ProjectPlanResponse.requireTaskCreationStep(phaseKey: String, stepI
     check(step.taskId.isNullOrBlank()) {
         "Plan step is already linked to task ${step.taskId}"
     }
-    check(step.status.lowercase() !in setOf("completed", "complete", "done")) {
+    check(!step.status.isTerminalPlanStepStatus()) {
         "Completed plan steps cannot create new tasks"
     }
     return step
 }
+
+internal fun String.isTerminalPlanStepStatus(): Boolean =
+    trim().lowercase() in setOf("completed", "complete", "done")
 
 /** Mirrors the coordinator's task-to-plan projection so a saved link does not
  * immediately change status again on the next refresh. */

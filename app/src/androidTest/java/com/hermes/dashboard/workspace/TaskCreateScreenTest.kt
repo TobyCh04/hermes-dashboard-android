@@ -60,6 +60,8 @@ class TaskCreateScreenTest {
                                             taskId = "task_done",
                                             taskStatus = "done",
                                         ),
+                                        PlanStep(id = 3, name = "Done unlinked step", status = "done"),
+                                        PlanStep(id = 4, name = "Complete unlinked step", status = "complete"),
                                     ),
                                 ),
                             ),
@@ -76,6 +78,8 @@ class TaskCreateScreenTest {
 
         composeRule.onNodeWithText("Delivery — Ready plan step").assertIsDisplayed()
         composeRule.onAllNodesWithText("Completed linked step", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Done unlinked step", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Complete unlinked step", substring = true).assertCountEquals(0)
     }
 
     @Test

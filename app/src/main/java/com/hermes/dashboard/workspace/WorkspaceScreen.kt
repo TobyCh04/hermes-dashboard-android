@@ -384,6 +384,7 @@ private fun WorkspaceNavHost(
                 mutation = uiState.mutation,
                 onRefresh = { actions.refreshProjectPlan(projectId) },
                 onSave = { request -> actions.updateProjectPlan(projectId, request) },
+                onClearMutationMessage = actions.clearMutationMessage,
                 onCreateTaskFromStep = { phaseKey, stepId ->
                     navController.navigate(
                         "workspace/task-create/${Uri.encode(projectId)}?phaseKey=${Uri.encode(phaseKey)}&stepId=$stepId",

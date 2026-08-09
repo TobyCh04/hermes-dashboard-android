@@ -158,6 +158,52 @@ class TaskMutationRepositoryTest {
     }
 
     @Test
+    fun staleProjectConflictCarriesTheAuthoritativeReloadPayload() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(409)
+                .setBody(
+                    """{
+                      "detail": {
+                        "code": "stale_project_revision",
+                        "message": "Plan Markdown changed on disk; reload before saving",
+                        "expected_sha256": "$REVISION_A",
+                        "current_sha256": "$REVISION_B",
+                        "current_project": {
+                          "project_id": "project_1",
+                          "name": "Server plan",
+                          "status": "in_progress",
+                          "progress": 64,
+                          "details": {}
+                        }
+                      }
+                    }""".trimIndent(),
+                ),
+        )
+
+        var conflict: MutationConflictException? = null
+        try {
+            repository.updateProjectPlan(
+                projectId = "project_1",
+                request = ProjectPlanUpdateRequest(
+                    name = "Stale Android draft",
+                    sourceSha256 = REVISION_A,
+                    idempotencyKey = "android-plan-save-1",
+                ),
+            )
+        } catch (error: MutationConflictException) {
+            conflict = error
+        }
+
+        val actualConflict = conflict ?: error("Expected a stale plan conflict")
+        assertEquals("stale_project_revision", actualConflict.code)
+        assertEquals(REVISION_A, actualConflict.expectedSha256)
+        assertEquals(REVISION_B, actualConflict.currentSha256)
+        assertEquals("Server plan", actualConflict.currentProject?.name)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun dependencyReplacementUsesPatchAndSendsTheExactRevisionPayload() = runTest {
         server.enqueue(MockResponse().setBody(taskJson()))
         repository.updateDependencies(

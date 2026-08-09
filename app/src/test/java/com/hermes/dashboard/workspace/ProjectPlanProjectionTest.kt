@@ -2,6 +2,8 @@ package com.hermes.dashboard.workspace
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
@@ -65,7 +67,7 @@ class ProjectPlanProjectionTest {
     }
 
     @Test
-    fun planMetadataRoundTripKeepsOpaqueStatusObjectsAndEmptyPhases() {
+    fun planMetadataRoundTripKeepsOpaqueStatusObjectsAndPhaseExtensions() {
         val rawDetails = buildJsonObject {
             putJsonObject("service_health") {
                 put("status", "healthy")
@@ -76,13 +78,51 @@ class ProjectPlanProjectionTest {
                 put("steps", JsonArray(emptyList()))
                 put("owner", "Toby")
             }
+            putJsonObject("phase_metadata") {
+                put("status", "healthy")
+                put("owner", "operations")
+            }
+            putJsonObject("phase12_extension") {
+                put("status", "pending")
+                put("steps", JsonArray(emptyList()))
+                put("owner", "coordinator")
+            }
         }
         val emptyPhase = PlanPhase()
 
-        val merged = rawDetails.withPlanDetails(mapOf("phase_empty" to emptyPhase))
+        val merged = rawDetails.withPlanDetails(
+            rawDetails.toPlanDetails() + ("phase9_empty" to emptyPhase),
+        )
 
         assertEquals(rawDetails["service_health"], merged["service_health"])
         assertEquals(rawDetails["method"], merged["method"])
-        assertEquals(emptyPhase, merged.toPlanDetails()["phase_empty"])
+        assertEquals(rawDetails["phase_metadata"], merged["phase_metadata"])
+        assertEquals(rawDetails["phase12_extension"], merged["phase12_extension"])
+        assertFalse("phase_metadata" in merged.toPlanDetails())
+        assertEquals(emptyPhase, merged.toPlanDetails()["phase9_empty"])
+    }
+
+    @Test
+    fun namedCronControlsPhaseRemainsEditableAndRoundTrips() {
+        val rawDetails = buildJsonObject {
+            putJsonObject(CRON_CONTROLS_PHASE_KEY) {
+                put("status", "pending")
+                put("steps", JsonArray(emptyList()))
+                put("owner", "android")
+            }
+        }
+
+        val projected = rawDetails.toPlanDetails()
+        assertTrue(CRON_CONTROLS_PHASE_KEY in projected)
+
+        val merged = rawDetails.withPlanDetails(
+            projected + (
+                CRON_CONTROLS_PHASE_KEY to
+                    projected.getValue(CRON_CONTROLS_PHASE_KEY).copy(status = "in_progress")
+            ),
+        )
+        val phase = merged.getValue(CRON_CONTROLS_PHASE_KEY).jsonObject
+        assertEquals("in_progress", phase.getValue("status").jsonPrimitive.content)
+        assertEquals("android", phase.getValue("owner").jsonPrimitive.content)
     }
 }

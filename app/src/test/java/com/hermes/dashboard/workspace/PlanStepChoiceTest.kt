@@ -27,6 +27,16 @@ class PlanStepChoiceTest {
     }
 
     @Test
+    fun terminalAliasesAreNotEligibleForNewTasks() {
+        listOf("done", "complete", "completed", " DONE ").forEach { status ->
+            assertTrue("Expected $status to be terminal", status.isTerminalPlanStepStatus())
+        }
+        listOf("pending", "in_progress", "blocked").forEach { status ->
+            assertFalse("Expected $status to remain actionable", status.isTerminalPlanStepStatus())
+        }
+    }
+
+    @Test
     fun linkedStepsAreFlagged() {
         val unlinked = PlanStepChoice("p", PlanStep(id = 1, name = "a"))
         val linked = PlanStepChoice("p", PlanStep(id = 2, name = "b", taskId = "task_9"))

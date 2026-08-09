@@ -8,7 +8,9 @@ import com.hermes.dashboard.data.SnapshotSource
 import com.hermes.dashboard.settings.EndpointStore
 import com.hermes.dashboard.syncthing.SyncthingSnapshot
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +19,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -229,6 +233,80 @@ class WorkspaceViewModelTest {
 
         assertEquals(listOf("review"), tasks.filteredBy(filters).map { it.id })
         assertEquals(3, tasks.size)
+    }
+
+    @Test
+    fun stalePlanConflictAdoptsTheServerProjectAndRevision() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val repository = FakeWorkspaceRepository().apply {
+                projectsResult = { ProjectsResponse(projects = listOf(project())) }
+            }
+            val connectivity = object : MutationConnectivity {
+                override val isOnline = MutableStateFlow(true)
+            }
+            val viewModel = WorkspaceViewModel(
+                endpointStore = FakeEndpointStore(server.url("/").toString()),
+                repositoryFactory = WorkspaceRepositoryFactory { repository },
+                mutationRepositoryFactory = TaskMutationRepositoryFactory { origin ->
+                    TaskMutationRepository(origin, connectivity)
+                },
+                mutationConnectivity = connectivity,
+                nowMillis = { 5_000L },
+            )
+            advanceUntilIdle()
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(409)
+                    .setBody(
+                        """{
+                          "detail": {
+                            "code": "stale_project_revision",
+                            "message": "Plan Markdown changed on disk; reload before saving",
+                            "expected_sha256": "${"a".repeat(64)}",
+                            "current_sha256": "${"b".repeat(64)}",
+                            "current_project": {
+                              "project_id": "project_1",
+                              "name": "Server plan",
+                              "status": "in_progress",
+                              "progress": 64,
+                              "details": {}
+                            }
+                          }
+                        }""".trimIndent(),
+                    ),
+            )
+
+            viewModel.updateProjectPlan(
+                projectId = "project_1",
+                request = ProjectPlanUpdateRequest(
+                    name = "Stale Android draft",
+                    sourceSha256 = "a".repeat(64),
+                    idempotencyKey = "android-plan-save-conflict",
+                ),
+            )
+            runCurrent()
+            val request = server.takeRequest(5, TimeUnit.SECONDS)
+            assertEquals("/api/projects/project_1/plan", request?.path)
+
+            var attempts = 0
+            while (viewModel.uiState.value.mutation.conflict == null && attempts < 200) {
+                advanceUntilIdle()
+                if (viewModel.uiState.value.mutation.conflict == null) {
+                    withContext(Dispatchers.IO) { Thread.sleep(5) }
+                }
+                attempts += 1
+            }
+
+            val state = viewModel.uiState.value
+            val plan = state.projectPlans.getValue("project_1") as ReadState.Data
+            assertEquals("stale_project_revision", state.mutation.conflict?.code)
+            assertEquals("Server plan", plan.value.project.name)
+            assertEquals("b".repeat(64), plan.value.sync.sha256)
+        } finally {
+            server.shutdown()
+        }
     }
 
     private fun createViewModel(

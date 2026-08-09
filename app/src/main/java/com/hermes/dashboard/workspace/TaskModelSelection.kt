@@ -26,17 +26,19 @@ internal fun Worker.modelCatalog(): WorkerModelCatalog {
         .orEmpty()
         .mapNotNull { element ->
             val value = element as? JsonObject ?: return@mapNotNull null
-            fun requiredString(key: String): String? =
+            fun optionalString(key: String): String? =
                 (value[key] as? JsonPrimitive)
                     ?.contentOrNull
                     ?.trim()
                     ?.takeIf(String::isNotEmpty)
 
+            val id = optionalString("id") ?: return@mapNotNull null
+            val model = optionalString("model") ?: id
             WorkerModelOption(
-                id = requiredString("id") ?: return@mapNotNull null,
-                provider = requiredString("provider") ?: return@mapNotNull null,
-                model = requiredString("model") ?: return@mapNotNull null,
-                label = requiredString("label") ?: return@mapNotNull null,
+                id = id,
+                provider = optionalString("provider").orEmpty(),
+                model = model,
+                label = optionalString("label") ?: model,
             )
         }
         .distinctBy(WorkerModelOption::id)
