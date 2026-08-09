@@ -61,6 +61,7 @@ abstract class EndpointPollingViewModel<T, R>(
     val uiState: StateFlow<MonitorUiState<T>> = mutableUiState.asStateFlow()
 
     private val activeReadGenerations = mutableSetOf<Long>()
+    private val pendingRefreshGenerations = mutableSetOf<Long>()
     private var repository: R? = null
     private var repositoryGeneration = 0L
     private var repositoryOrigin: String? = null
@@ -100,7 +101,14 @@ abstract class EndpointPollingViewModel<T, R>(
         val activeRepository = repository ?: return
         val activeOrigin = repositoryOrigin ?: return
         val generation = repositoryGeneration
-        viewModelScope.launch { readOnce(activeRepository, activeOrigin, generation) }
+        viewModelScope.launch {
+            readOnce(
+                activeRepository = activeRepository,
+                activeOrigin = activeOrigin,
+                generation = generation,
+                queueIfBusy = true,
+            )
+        }
     }
 
     fun setActive(active: Boolean) {
@@ -133,48 +141,68 @@ abstract class EndpointPollingViewModel<T, R>(
         }
     }
 
-    private suspend fun readOnce(activeRepository: R, activeOrigin: String, generation: Long) {
+    private suspend fun readOnce(
+        activeRepository: R,
+        activeOrigin: String,
+        generation: Long,
+        queueIfBusy: Boolean = false,
+    ) {
         if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
-        if (!activeReadGenerations.add(generation)) return
+        if (!activeReadGenerations.add(generation)) {
+            if (queueIfBusy) pendingRefreshGenerations.add(generation)
+            return
+        }
         try {
-            if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
-            val previous = mutableUiState.value
-            mutableUiState.value = previous.copy(
-                loading = previous.snapshot == null,
-                refreshing = previous.snapshot != null,
-                error = null,
+            do {
+                pendingRefreshGenerations.remove(generation)
+                readSingle(activeRepository, activeOrigin, generation)
+            } while (
+                pendingRefreshGenerations.remove(generation) &&
+                generationIsCurrent(generation, activeOrigin) &&
+                activeRepository === repository
             )
-
-            try {
-                val value = load(activeRepository)
-                if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
-                val capturedAtMillis = nowMillis()
-                mutableUiState.value = MonitorUiState(
-                    endpointConfigured = true,
-                    snapshot = value,
-                    lastUpdatedMillis = capturedAtMillis,
-                    source = SnapshotSource.LIVE,
-                )
-                try {
-                    cacheWriter(activeOrigin, value, capturedAtMillis)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // The monitor remains live even if its disposable cache cannot be updated.
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
-                val latest = mutableUiState.value
-                mutableUiState.value = latest.copy(
-                    loading = false,
-                    refreshing = false,
-                    error = error.toMonitorError(monitorLabel),
-                )
-            }
         } finally {
             activeReadGenerations.remove(generation)
+            pendingRefreshGenerations.remove(generation)
+        }
+    }
+
+    private suspend fun readSingle(activeRepository: R, activeOrigin: String, generation: Long) {
+        if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
+        val previous = mutableUiState.value
+        mutableUiState.value = previous.copy(
+            loading = previous.snapshot == null,
+            refreshing = previous.snapshot != null,
+            error = null,
+        )
+
+        try {
+            val value = load(activeRepository)
+            if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
+            val capturedAtMillis = nowMillis()
+            mutableUiState.value = MonitorUiState(
+                endpointConfigured = true,
+                snapshot = value,
+                lastUpdatedMillis = capturedAtMillis,
+                source = SnapshotSource.LIVE,
+            )
+            try {
+                cacheWriter(activeOrigin, value, capturedAtMillis)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // The monitor remains live even if its disposable cache cannot be updated.
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            if (!generationIsCurrent(generation, activeOrigin) || activeRepository !== repository) return
+            val latest = mutableUiState.value
+            mutableUiState.value = latest.copy(
+                loading = false,
+                refreshing = false,
+                error = error.toMonitorError(monitorLabel),
+            )
         }
     }
 

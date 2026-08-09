@@ -1,7 +1,8 @@
 package com.hermes.dashboard.cron
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,14 +10,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,13 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-
 import com.hermes.dashboard.monitoring.ErrorState
 import com.hermes.dashboard.monitoring.LastUpdatedLabel
 import com.hermes.dashboard.monitoring.MonitorHeader
@@ -44,7 +53,44 @@ import com.hermes.dashboard.monitoring.formatMonitorTimestamp
 import com.hermes.dashboard.workspace.CollapsibleListToggle
 import com.hermes.dashboard.workspace.LIST_PREVIEW_COUNT
 import com.hermes.dashboard.workspace.collapsiblePreview
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private enum class CronAction(
+    val confirmationTitle: String,
+    val confirmationButton: String,
+    val confirmationDetail: String,
+) {
+    TRIGGER(
+        confirmationTitle = "Run cron job?",
+        confirmationButton = "Run now",
+        confirmationDetail = "This starts the job immediately. A network timeout can leave its run outcome unknown, so Cron will refresh after the request.",
+    ),
+    PAUSE(
+        confirmationTitle = "Pause cron job?",
+        confirmationButton = "Pause",
+        confirmationDetail = "The coordinator will keep the job but stop future scheduled runs until it is resumed.",
+    ),
+    RESUME(
+        confirmationTitle = "Resume cron job?",
+        confirmationButton = "Resume",
+        confirmationDetail = "The coordinator will restore future scheduled runs for this job.",
+    ),
+    REMOVE(
+        confirmationTitle = "Remove cron job?",
+        confirmationButton = "Remove",
+        confirmationDetail = "The coordinator will remove this job from its schedule.",
+    ),
+}
+
+private data class CronActionCandidate(
+    val job: CronJob,
+    val action: CronAction,
+)
+
+private val cronActionButtonModifier = Modifier
+    .width(76.dp)
+    .height(40.dp)
 
 @Composable
 fun CronScreen(
@@ -59,35 +105,52 @@ fun CronScreen(
 ) {
     MonitorLifecycleEffect(onActiveChanged)
     var jobsExpanded by rememberSaveable { mutableStateOf(false) }
-    var removalCandidate by remember { mutableStateOf<CronJob?>(null) }
+    var confirmationCandidate by remember { mutableStateOf<CronActionCandidate?>(null) }
+    var confirmationWarning by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(actionState.isBusy) {
+        if (actionState.isBusy) confirmationCandidate = null
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyCronContent(
             state = state,
             onRefresh = onRefresh,
             actionState = actionState,
+            confirmationWarning = confirmationWarning,
             jobsExpanded = jobsExpanded,
             onJobsExpandedChanged = { jobsExpanded = it },
-            onPause = onPause,
-            onResume = onResume,
-            onTrigger = onTrigger,
-            onRemoveRequested = { removalCandidate = it },
+            onActionRequested = { job, action ->
+                if (!actionState.isBusy) {
+                    confirmationWarning = null
+                    confirmationCandidate = CronActionCandidate(job, action)
+                }
+            },
         )
-        removalCandidate?.let { job ->
-            AlertDialog(
-                onDismissRequest = { removalCandidate = null },
-                title = { Text("Remove cron job?") },
-                text = { Text("${job.name} will be removed from the coordinator schedule.") },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            removalCandidate = null
-                            onRemove(job)
-                        },
-                    ) { Text("Remove") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { removalCandidate = null }) { Text("Cancel") }
+        confirmationCandidate?.let { candidate ->
+            CronActionConfirmationDialog(
+                candidate = candidate,
+                actionState = actionState,
+                onDismiss = { confirmationCandidate = null },
+                onConfirm = {
+                    if (!actionState.isBusy) {
+                        val latestJob = state.snapshot?.jobs
+                            ?.firstOrNull { it.identity == candidate.job.identity }
+                        confirmationCandidate = null
+                        if (latestJob == null || latestJob != candidate.job) {
+                            confirmationWarning =
+                                "Cron job changed while confirmation was open. Refreshing its state."
+                            onRefresh()
+                        } else {
+                            confirmationWarning = null
+                            when (candidate.action) {
+                                CronAction.TRIGGER -> onTrigger(latestJob)
+                                CronAction.PAUSE -> onPause(latestJob)
+                                CronAction.RESUME -> onResume(latestJob)
+                                CronAction.REMOVE -> onRemove(latestJob)
+                            }
+                        }
+                    }
                 },
             )
         }
@@ -95,16 +158,54 @@ fun CronScreen(
 }
 
 @Composable
+private fun CronActionConfirmationDialog(
+    candidate: CronActionCandidate,
+    actionState: CronActionUiState,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val busy = actionState.isBusy
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(candidate.action.confirmationTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(candidate.job.name, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Schedule: ${candidate.job.schedule?.label ?: "Schedule not reported"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = candidate.action.confirmationDetail,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = !busy,
+                modifier = Modifier.testTag("cron_confirmation_confirm"),
+            ) {
+                Text(candidate.action.confirmationButton)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
 private fun LazyCronContent(
     state: MonitorUiState<CronSnapshot>,
     onRefresh: () -> Unit,
     actionState: CronActionUiState,
+    confirmationWarning: String?,
     jobsExpanded: Boolean,
     onJobsExpandedChanged: (Boolean) -> Unit,
-    onPause: (CronJob) -> Unit,
-    onResume: (CronJob) -> Unit,
-    onTrigger: (CronJob) -> Unit,
-    onRemoveRequested: (CronJob) -> Unit,
+    onActionRequested: (CronJob, CronAction) -> Unit,
 ) {
     androidx.compose.foundation.lazy.LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("cron_monitor_screen"),
@@ -114,7 +215,7 @@ private fun LazyCronContent(
         item {
             MonitorHeader(
                 title = "Cron",
-                detail = "Coordinator schedules and recent outcomes. Drag a job left for actions.",
+                detail = "Coordinator schedules and recent outcomes. Drag a job left or use Actions.",
                 refreshing = state.refreshing,
                 onRefresh = onRefresh,
             )
@@ -131,6 +232,9 @@ private fun LazyCronContent(
         }
         actionState.error?.let { error ->
             item { Text(error, color = MaterialTheme.colorScheme.error) }
+        }
+        confirmationWarning?.let { warning ->
+            item { Text(warning, color = MaterialTheme.colorScheme.error) }
         }
 
         if (!state.endpointConfigured) {
@@ -178,10 +282,7 @@ private fun LazyCronContent(
                         CronJobCard(
                             job = job,
                             actionState = actionState,
-                            onPause = onPause,
-                            onResume = onResume,
-                            onTrigger = onTrigger,
-                            onRemoveRequested = onRemoveRequested,
+                            onActionRequested = onActionRequested,
                         )
                     }
                     item {
@@ -203,10 +304,7 @@ private fun LazyCronContent(
 private fun CronJobCard(
     job: CronJob,
     actionState: CronActionUiState,
-    onPause: (CronJob) -> Unit,
-    onResume: (CronJob) -> Unit,
-    onTrigger: (CronJob) -> Unit,
-    onRemoveRequested: (CronJob) -> Unit,
+    onActionRequested: (CronJob, CronAction) -> Unit,
 ) {
     val enabledLabel = when (job.enabledState) {
         true -> "Enabled"
@@ -219,44 +317,92 @@ private fun CronJobCard(
         else -> StatusTone.NEUTRAL
     }
     val density = LocalDensity.current
-    val revealWidth = 260.dp
+    val revealWidth = 252.dp
     val revealWidthPx = with(density) { revealWidth.toPx() }
-    val revealThresholdPx = with(density) { 56.dp.toPx() }
+    val axisSlopPx = with(density) { 4.dp.toPx() }
     var offsetPx by rememberSaveable(job.identity) { mutableFloatStateOf(0f) }
+    var actionsMenuExpanded by rememberSaveable(job.identity) { mutableStateOf(false) }
     val actionsVisible = offsetPx < -1f
-    val busy = actionState.inFlightJobId == job.identity
+    val busy = actionState.isBusy
+    val pauseOrResume = if (job.enabledState == false) CronAction.RESUME else CronAction.PAUSE
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("cron_job_${job.identity}"),
+            .testTag("cron_job_${job.identity}")
+            .pointerInput(job.identity, revealWidthPx) {
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    var accumulatedX = 0f
+                    var accumulatedY = 0f
+                    var draggingHorizontally = false
+                    var tracking = true
+
+                    while (tracking) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
+                        val deltaX = change.position.x - change.previousPosition.x
+                        val deltaY = change.position.y - change.previousPosition.y
+
+                        if (draggingHorizontally) {
+                            offsetPx = (offsetPx + deltaX).coerceIn(-revealWidthPx, 0f)
+                            change.consume()
+                        } else {
+                            accumulatedX += deltaX
+                            accumulatedY += deltaY
+                            val horizontalDistance = abs(accumulatedX)
+                            val verticalDistance = abs(accumulatedY)
+                            when {
+                                horizontalDistance >= axisSlopPx && horizontalDistance > verticalDistance -> {
+                                    draggingHorizontally = true
+                                    // Apply the whole movement accumulated before direction lock so
+                                    // the card remains under the finger instead of jumping after slop.
+                                    offsetPx = (offsetPx + accumulatedX).coerceIn(-revealWidthPx, 0f)
+                                    change.consume()
+                                }
+
+                                verticalDistance >= axisSlopPx && verticalDistance > horizontalDistance -> {
+                                    tracking = false
+                                }
+                            }
+                        }
+
+                        if (!change.pressed) tracking = false
+                    }
+                }
+            },
     ) {
         if (actionsVisible) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = { if (!busy) onTrigger(job) },
+                FilledTonalButton(
+                    onClick = { if (!busy) onActionRequested(job, CronAction.TRIGGER) },
                     enabled = !busy,
-                ) { Text("Run now") }
-                TextButton(
-                    onClick = {
-                        if (!busy) {
-                            if (job.enabledState == false) onResume(job) else onPause(job)
-                        }
-                    },
+                    modifier = cronActionButtonModifier.testTag("cron_action_trigger_${job.identity}"),
+                    contentPadding = ButtonDefaults.ContentPadding,
+                ) { Text("Run now", style = MaterialTheme.typography.labelSmall) }
+                OutlinedButton(
+                    onClick = { if (!busy) onActionRequested(job, pauseOrResume) },
                     enabled = !busy,
-                ) { Text(if (job.enabledState == false) "Resume" else "Pause") }
+                    modifier = cronActionButtonModifier.testTag("cron_action_pause_${job.identity}"),
+                    contentPadding = ButtonDefaults.ContentPadding,
+                ) { Text(if (pauseOrResume == CronAction.RESUME) "Resume" else "Pause", style = MaterialTheme.typography.labelSmall) }
                 TextButton(
-                    onClick = { if (!busy) onRemoveRequested(job) },
+                    onClick = { if (!busy) onActionRequested(job, CronAction.REMOVE) },
                     enabled = !busy,
-                ) { Text("Remove") }
+                    modifier = cronActionButtonModifier.testTag("cron_action_remove_${job.identity}"),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Remove", style = MaterialTheme.typography.labelSmall) }
             }
         }
 
@@ -266,17 +412,7 @@ private fun CronJobCard(
             tone = tone,
             modifier = Modifier
                 .offset { IntOffset(offsetPx.roundToInt(), 0) }
-                .pointerInput(job.identity) {
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, dragAmount ->
-                            offsetPx = (offsetPx + dragAmount).coerceIn(-revealWidthPx, 0f)
-                        },
-                        onDragEnd = {
-                            offsetPx = if (offsetPx <= -revealThresholdPx) -revealWidthPx else 0f
-                        },
-                        onDragCancel = { offsetPx = 0f },
-                    )
-                },
+                .testTag("cron_job_content_${job.identity}"),
         ) {
             Text(
                 text = job.schedule?.label ?: "Schedule not reported",
@@ -311,6 +447,45 @@ private fun CronJobCard(
                     MaterialTheme.colorScheme.onSurface
                 },
             )
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                TextButton(
+                    onClick = { actionsMenuExpanded = true },
+                    enabled = !busy,
+                    modifier = Modifier.testTag("cron_actions_menu_${job.identity}"),
+                ) { Text("Actions") }
+                DropdownMenu(
+                    expanded = actionsMenuExpanded,
+                    onDismissRequest = { actionsMenuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Run now") },
+                        onClick = {
+                            actionsMenuExpanded = false
+                            onActionRequested(job, CronAction.TRIGGER)
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("cron_menu_trigger_${job.identity}"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (pauseOrResume == CronAction.RESUME) "Resume" else "Pause") },
+                        onClick = {
+                            actionsMenuExpanded = false
+                            onActionRequested(job, pauseOrResume)
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("cron_menu_pause_${job.identity}"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Remove") },
+                        onClick = {
+                            actionsMenuExpanded = false
+                            onActionRequested(job, CronAction.REMOVE)
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("cron_menu_remove_${job.identity}"),
+                    )
+                }
+            }
         }
     }
 }

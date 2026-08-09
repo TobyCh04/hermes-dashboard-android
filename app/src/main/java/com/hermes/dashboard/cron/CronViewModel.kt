@@ -89,6 +89,10 @@ class CronViewModel(
             } catch (error: Throwable) {
                 if (!repositoryIsCurrent(active)) return@launch
                 mutableActionState.value = CronActionUiState(error = error.message ?: "Cron action failed")
+                // Cron mutations are not uniformly idempotent. A timeout, conflict, or server
+                // error can therefore leave the coordinator changed even though the request
+                // failed locally. Always reconcile with the authoritative snapshot.
+                refresh()
             }
         }
     }

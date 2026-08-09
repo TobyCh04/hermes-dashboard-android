@@ -106,6 +106,79 @@ class CronViewModelTest {
     }
 
     @Test
+    fun mutationRefreshWaitsForAnActiveReadAndThenLoadsAuthoritativeState() = runTest {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        var snapshot = CronSnapshot(jobs = listOf(CronJob(id = "job-1", name = "Before")))
+        var loadCalls = 0
+        val repository = object : CronRepository {
+            override suspend fun load(): CronSnapshot {
+                loadCalls += 1
+                if (loadCalls == 1) {
+                    val captured = snapshot
+                    readStarted.complete(Unit)
+                    withContext(NonCancellable) { releaseRead.await() }
+                    return captured
+                }
+                return snapshot
+            }
+
+            override suspend fun trigger(jobId: String): CronJob {
+                snapshot = CronSnapshot(jobs = listOf(CronJob(id = jobId, name = "After")))
+                return snapshot.jobs.single()
+            }
+        }
+        val viewModel = CronViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = CronRepositoryFactory { repository },
+        )
+        advanceUntilIdle()
+
+        viewModel.refresh()
+        runCurrent()
+        assertTrue(readStarted.isCompleted)
+
+        viewModel.trigger(CronJob(id = "job-1", name = "Before"))
+        runCurrent()
+        releaseRead.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, loadCalls)
+        assertEquals("After", viewModel.uiState.value.snapshot?.jobs?.single()?.name)
+    }
+
+    @Test
+    fun ambiguousMutationFailureStillRefreshesAuthoritativeState() = runTest {
+        var snapshot = CronSnapshot(jobs = listOf(CronJob(id = "job-1", name = "Before")))
+        var loadCalls = 0
+        val repository = object : CronRepository {
+            override suspend fun load(): CronSnapshot {
+                loadCalls += 1
+                return snapshot
+            }
+
+            override suspend fun trigger(jobId: String): CronJob {
+                snapshot = CronSnapshot(jobs = listOf(CronJob(id = jobId, name = "After timeout")))
+                throw IOException("timeout after dispatch")
+            }
+        }
+        val viewModel = CronViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = CronRepositoryFactory { repository },
+        )
+        advanceUntilIdle()
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        viewModel.trigger(CronJob(id = "job-1", name = "Before"))
+        advanceUntilIdle()
+
+        assertEquals(2, loadCalls)
+        assertEquals("After timeout", viewModel.uiState.value.snapshot?.jobs?.single()?.name)
+        assertEquals("timeout after dispatch", viewModel.actionState.value.error)
+    }
+
+    @Test
     fun endpointChangeCanLoadImmediatelyWhileTheOldRequestFinishes() = runTest {
         val oldRequestStarted = CompletableDeferred<Unit>()
         val releaseOldRequest = CompletableDeferred<Unit>()
