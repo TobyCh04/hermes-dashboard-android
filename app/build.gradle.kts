@@ -86,6 +86,7 @@ dependencies {
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
+    implementation(libs.firebase.messaging)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

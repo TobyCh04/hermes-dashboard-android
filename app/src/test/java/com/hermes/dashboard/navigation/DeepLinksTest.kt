@@ -27,4 +27,9 @@ class DeepLinksTest {
             DeepLinks.taskUri("task one"),
         )
     }
+
+    @Test
+    fun dashboardDeepLinkTargetsTheWorkspaceFallback() {
+        assertEquals("hermes://dashboard", DeepLinks.dashboardUri())
+    }
 }

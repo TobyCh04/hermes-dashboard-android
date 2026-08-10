@@ -74,6 +74,7 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
                 },
             ),
             deepLinks = listOf(
+                navDeepLink { uriPattern = DeepLinks.DASHBOARD_URI_PATTERN },
                 navDeepLink { uriPattern = DeepLinks.PROJECT_URI_PATTERN },
                 navDeepLink { uriPattern = DeepLinks.TASK_URI_PATTERN },
             ),
@@ -97,6 +98,7 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
                     endpointStore = container.endpointStore,
                     repositoryFactory = container.cronRepositoryFactory,
                     snapshotCache = container.snapshotCache,
+                    mutationConnectivity = container.mutationConnectivity,
                 ),
             )
             val cronState by cronViewModel.uiState.collectAsStateWithLifecycle()

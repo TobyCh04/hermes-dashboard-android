@@ -109,8 +109,8 @@ fun CronScreen(
     var confirmationCandidate by remember { mutableStateOf<CronActionCandidate?>(null) }
     var confirmationWarning by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(actionState.isBusy) {
-        if (actionState.isBusy) confirmationCandidate = null
+    LaunchedEffect(actionState.isBusy, actionState.isOnline) {
+        if (actionState.isBusy || !actionState.isOnline) confirmationCandidate = null
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -122,7 +122,7 @@ fun CronScreen(
             jobsExpanded = jobsExpanded,
             onJobsExpandedChanged = { jobsExpanded = it },
             onActionRequested = { job, action ->
-                if (!actionState.isBusy) {
+                if (!actionState.isBusy && actionState.isOnline) {
                     confirmationWarning = null
                     confirmationCandidate = CronActionCandidate(job, action)
                 }
@@ -134,7 +134,7 @@ fun CronScreen(
                 actionState = actionState,
                 onDismiss = { confirmationCandidate = null },
                 onConfirm = {
-                    if (!actionState.isBusy) {
+                    if (!actionState.isBusy && actionState.isOnline) {
                         val latestJob = state.snapshot?.jobs
                             ?.firstOrNull { it.identity == candidate.job.identity }
                         confirmationCandidate = null
@@ -186,7 +186,7 @@ private fun CronActionConfirmationDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
-                enabled = !busy,
+                enabled = !busy && actionState.isOnline,
                 modifier = Modifier.testTag("cron_confirmation_confirm"),
             ) {
                 Text(candidate.action.confirmationButton)
@@ -233,6 +233,14 @@ private fun LazyCronContent(
         }
         actionState.error?.let { error ->
             item { Text(error, color = MaterialTheme.colorScheme.error) }
+        }
+        if (!actionState.isOnline) {
+            item {
+                Text(
+                    "Cron writes are disabled while the device is offline.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         confirmationWarning?.let { warning ->
             item { Text(warning, color = MaterialTheme.colorScheme.error) }
@@ -324,7 +332,7 @@ private fun CronJobCard(
     var offsetPx by rememberSaveable(job.identity) { mutableFloatStateOf(0f) }
     var actionsMenuExpanded by rememberSaveable(job.identity) { mutableStateOf(false) }
     val actionsVisible = offsetPx < -1f
-    val busy = actionState.isBusy
+    val writesEnabled = !actionState.isBusy && actionState.isOnline
     val pauseOrResume = if (job.enabledState == false) CronAction.RESUME else CronAction.PAUSE
 
     Box(
@@ -387,20 +395,20 @@ private fun CronJobCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalButton(
-                    onClick = { if (!busy) onActionRequested(job, CronAction.TRIGGER) },
-                    enabled = !busy,
+                    onClick = { if (writesEnabled) onActionRequested(job, CronAction.TRIGGER) },
+                    enabled = writesEnabled,
                     modifier = cronActionButtonModifier.testTag("cron_action_trigger_${job.identity}"),
                     contentPadding = ButtonDefaults.ContentPadding,
                 ) { Text("Run now", style = MaterialTheme.typography.labelSmall) }
                 OutlinedButton(
-                    onClick = { if (!busy) onActionRequested(job, pauseOrResume) },
-                    enabled = !busy,
+                    onClick = { if (writesEnabled) onActionRequested(job, pauseOrResume) },
+                    enabled = writesEnabled,
                     modifier = cronActionButtonModifier.testTag("cron_action_pause_${job.identity}"),
                     contentPadding = ButtonDefaults.ContentPadding,
                 ) { Text(if (pauseOrResume == CronAction.RESUME) "Resume" else "Pause", style = MaterialTheme.typography.labelSmall) }
                 TextButton(
-                    onClick = { if (!busy) onActionRequested(job, CronAction.REMOVE) },
-                    enabled = !busy,
+                    onClick = { if (writesEnabled) onActionRequested(job, CronAction.REMOVE) },
+                    enabled = writesEnabled,
                     modifier = cronActionButtonModifier.testTag("cron_action_remove_${job.identity}"),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) { Text("Remove", style = MaterialTheme.typography.labelSmall) }
@@ -451,7 +459,7 @@ private fun CronJobCard(
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 TextButton(
                     onClick = { actionsMenuExpanded = true },
-                    enabled = !busy,
+                    enabled = writesEnabled,
                     modifier = Modifier.testTag("cron_actions_menu_${job.identity}"),
                 ) { Text("Actions") }
                 DropdownMenu(
@@ -464,7 +472,7 @@ private fun CronJobCard(
                             actionsMenuExpanded = false
                             onActionRequested(job, CronAction.TRIGGER)
                         },
-                        enabled = !busy,
+                        enabled = writesEnabled,
                         modifier = Modifier.testTag("cron_menu_trigger_${job.identity}"),
                     )
                     DropdownMenuItem(
@@ -473,7 +481,7 @@ private fun CronJobCard(
                             actionsMenuExpanded = false
                             onActionRequested(job, pauseOrResume)
                         },
-                        enabled = !busy,
+                        enabled = writesEnabled,
                         modifier = Modifier.testTag("cron_menu_pause_${job.identity}"),
                     )
                     DropdownMenuItem(
@@ -482,7 +490,7 @@ private fun CronJobCard(
                             actionsMenuExpanded = false
                             onActionRequested(job, CronAction.REMOVE)
                         },
-                        enabled = !busy,
+                        enabled = writesEnabled,
                         modifier = Modifier.testTag("cron_menu_remove_${job.identity}"),
                     )
                 }

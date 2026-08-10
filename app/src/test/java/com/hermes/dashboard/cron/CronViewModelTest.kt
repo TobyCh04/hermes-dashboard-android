@@ -7,6 +7,7 @@ import com.hermes.dashboard.data.SnapshotSource
 import com.hermes.dashboard.monitoring.MonitorErrorKind
 import com.hermes.dashboard.settings.EndpointStore
 import com.hermes.dashboard.syncthing.SyncthingSnapshot
+import com.hermes.dashboard.workspace.MutationConnectivity
 import com.hermes.dashboard.workspace.ProjectsResponse
 import com.hermes.dashboard.workspace.WorkspaceTask
 import java.io.IOException
@@ -103,6 +104,37 @@ class CronViewModelTest {
         assertEquals(SnapshotSource.CACHE, state.source)
         assertEquals(0, repository.calls)
         assertTrue(state.isStale(nowMillis = 5_000L, staleAfterMillis = 1_000L))
+    }
+
+    @Test
+    fun cronWritesAreBlockedBeforeDispatchWhenTheDeviceIsOffline() = runTest {
+        val connectivity = object : MutationConnectivity {
+            override val isOnline = MutableStateFlow(false)
+        }
+        var triggerCalls = 0
+        val repository = object : CronRepository {
+            override suspend fun load(): CronSnapshot = CronSnapshot(
+                jobs = listOf(CronJob(id = "job-1", name = "Briefing")),
+            )
+
+            override suspend fun trigger(jobId: String): CronJob {
+                triggerCalls += 1
+                return CronJob(id = jobId, name = "Briefing")
+            }
+        }
+        val viewModel = CronViewModel(
+            endpointStore = FakeEndpointStore("https://coordinator.example.ts.net"),
+            repositoryFactory = CronRepositoryFactory { repository },
+            mutationConnectivity = connectivity,
+        )
+        advanceUntilIdle()
+
+        viewModel.trigger(CronJob(id = "job-1", name = "Briefing"))
+        advanceUntilIdle()
+
+        assertEquals(0, triggerCalls)
+        assertFalse(viewModel.actionState.value.isOnline)
+        assertEquals("Writes are disabled while the device is offline", viewModel.actionState.value.error)
     }
 
     @Test

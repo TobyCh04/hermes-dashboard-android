@@ -3,8 +3,11 @@ package com.hermes.dashboard.navigation
 object DeepLinks {
     const val DASHBOARD_DESTINATION = "dashboard"
     const val DASHBOARD_ROUTE_PATTERN = "dashboard?projectId={projectId}&taskId={taskId}"
+    const val DASHBOARD_URI_PATTERN = "hermes://dashboard"
     const val PROJECT_URI_PATTERN = "hermes://dashboard/projects/{projectId}"
     const val TASK_URI_PATTERN = "hermes://dashboard/tasks/{taskId}"
+
+    fun dashboardUri(): String = DASHBOARD_URI_PATTERN
 
     fun projectUri(projectId: String): String =
         "hermes://dashboard/projects/${encodePathSegment(projectId)}"
