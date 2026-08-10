@@ -3,7 +3,9 @@
     <style name="Theme.HermesDashboard" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#F7F8FA</item>
-        <item name="android:statusBarColor">#F7F8FA</item>
+        <!-- API 26 cannot request dark navigation icons from a theme resource. Keep the
+             launch fallback dark; enableEdgeToEdge() installs its light scrim and icons. -->
+        <item name="android:navigationBarColor">#16100E</item>
+        <item name="android:statusBarColor">#F6F2F0</item>
     </style>
 </resources>

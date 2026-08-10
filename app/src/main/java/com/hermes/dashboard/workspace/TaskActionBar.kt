@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 
 private enum class TaskActionKind {
     APPROVE,
@@ -96,7 +97,7 @@ fun TaskActionBar(
             )
         }
         mutation.message?.let {
-            Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+            Text(it, color = MaterialTheme.hermesColors.success, style = MaterialTheme.typography.bodySmall)
         }
         mutation.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

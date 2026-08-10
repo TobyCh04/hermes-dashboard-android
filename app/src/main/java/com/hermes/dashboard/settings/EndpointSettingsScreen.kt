@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,7 +110,7 @@ private fun EndpointInputCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
@@ -198,7 +198,7 @@ private fun ConnectionStatusCard(connectionState: ConnectionState) {
         ConnectionState.Healthy -> StatusPresentation(
             title = "Healthy",
             detail = "The dashboard API responded successfully.",
-            color = HealthyGreen,
+            color = MaterialTheme.hermesColors.success,
         )
 
         is ConnectionState.Unavailable -> StatusPresentation(
@@ -210,7 +210,7 @@ private fun ConnectionStatusCard(connectionState: ConnectionState) {
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         ),
@@ -248,5 +248,3 @@ private data class StatusPresentation(
     val detail: String,
     val color: Color,
 )
-
-private val HealthyGreen = Color(0xFF2E7D32)

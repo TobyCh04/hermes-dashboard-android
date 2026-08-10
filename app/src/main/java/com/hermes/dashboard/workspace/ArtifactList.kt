@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.hermes.dashboard.HermesDashboardApplication
+import com.hermes.dashboard.hermesColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -97,7 +98,7 @@ fun ArtifactList(
                 text = if (summary.passed) "All required checks passed" else "Verification incomplete",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = if (summary.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                color = if (summary.passed) MaterialTheme.hermesColors.success else MaterialTheme.colorScheme.error,
             )
             if (summary.missing.isNotEmpty()) {
                 Text("Missing: ${summary.missing.joinToString()}", style = MaterialTheme.typography.bodySmall)

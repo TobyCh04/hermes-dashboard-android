@@ -78,6 +78,15 @@ Human mutations must render `409` stale/lifecycle conflicts and refetch current 
 - Monitor repositories are GET-only. Supported human Workspace mutations use the frozen control-plane contract; Android still never calls worker registration, lease, verification-submission, or arbitrary service-control routes.
 - Notification channels are created for future coordinator events, but no background event publisher exists yet; the app does not claim approval, failure, clarification, or artifact-ready notifications are available.
 
+## Visual system
+
+The Android client uses the same **Coral Workbench** design direction as the sibling web dashboard. The canonical palette and interaction intent live in `../hermes-dashboard/design.md`; `AppTheme.kt` translates that system into native Material 3 roles rather than copying desktop geometry.
+
+- Warm paper surfaces, signal-coral actions/focus, and softly contained 12 dp operational cards carry the shared soft-utilitarian tone.
+- Coral remains the interaction accent. Success, warning, and error retain distinct green, amber, and red semantics and never rely on colour alone.
+- The app keeps the Android system sans family, Dynamic Type scaling, native phone bottom navigation, K Pad navigation rail, sheets, dialogs, and touch behavior.
+- Light and dark schemes stay in the same warm hue family; no dynamic system palette overrides the product identity.
+
 ## Build and test
 
 Use JDK 17 and an Android SDK with API 35 installed:

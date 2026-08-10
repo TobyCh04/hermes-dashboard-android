@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 import kotlinx.serialization.json.JsonObject
 
 private data class ProjectPlanDraft(
@@ -409,7 +410,7 @@ fun ProjectPlanScreen(
             if (attempted && validationError != null) {
                 Text(validationError, color = MaterialTheme.colorScheme.error)
             }
-            mutation.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            mutation.message?.let { Text(it, color = MaterialTheme.hermesColors.success) }
             mutation.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (!mutation.isOnline) {
                 Text(

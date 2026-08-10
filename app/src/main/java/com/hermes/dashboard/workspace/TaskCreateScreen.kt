@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 
 @Composable
 fun TaskCreateScreen(
@@ -271,7 +272,7 @@ fun TaskCreateScreen(
 
         item {
             mutation.message?.let {
-                Text(it, color = MaterialTheme.colorScheme.primary)
+                Text(it, color = MaterialTheme.hermesColors.success)
             }
             mutation.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)

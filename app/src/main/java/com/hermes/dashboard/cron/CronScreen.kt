@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 import com.hermes.dashboard.monitoring.ErrorState
 import com.hermes.dashboard.monitoring.LastUpdatedLabel
 import com.hermes.dashboard.monitoring.MonitorHeader
@@ -228,7 +229,7 @@ private fun LazyCronContent(
             )
         }
         actionState.message?.let { message ->
-            item { Text(message, color = MaterialTheme.colorScheme.primary) }
+            item { Text(message, color = MaterialTheme.hermesColors.success) }
         }
         actionState.error?.let { error ->
             item { Text(error, color = MaterialTheme.colorScheme.error) }

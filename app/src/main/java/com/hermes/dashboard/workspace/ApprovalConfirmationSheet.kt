@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,7 +104,7 @@ fun TaskStateEvidenceSnapshot(task: WorkspaceTask) {
                 ).filterNotNull().joinToString("; ").ifBlank { "incomplete" }}"
             },
             style = MaterialTheme.typography.bodySmall,
-            color = if (summary.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            color = if (summary.passed) MaterialTheme.hermesColors.success else MaterialTheme.colorScheme.error,
         )
         Text(
             text = "Evidence: ${summary.results.size} verification result(s), ${task.artifacts.size} artifact(s)",

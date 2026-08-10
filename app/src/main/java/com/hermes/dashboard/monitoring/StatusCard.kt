@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hermes.dashboard.hermesColors
 
 enum class StatusTone {
     GOOD,
@@ -57,8 +58,8 @@ fun StatusCard(
 @Composable
 fun StatusLabel(status: String, tone: StatusTone, modifier: Modifier = Modifier) {
     val colors = when (tone) {
-        StatusTone.GOOD -> MaterialTheme.colorScheme.primaryContainer to
-            MaterialTheme.colorScheme.onPrimaryContainer
+        StatusTone.GOOD -> MaterialTheme.hermesColors.successContainer to
+            MaterialTheme.hermesColors.onSuccessContainer
         StatusTone.WARNING -> MaterialTheme.colorScheme.tertiaryContainer to
             MaterialTheme.colorScheme.onTertiaryContainer
         StatusTone.ERROR -> MaterialTheme.colorScheme.errorContainer to
