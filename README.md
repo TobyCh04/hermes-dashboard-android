@@ -86,6 +86,7 @@ The Android client uses the same **Coral Workbench** design direction as the sib
 - Coral remains the interaction accent. Success, warning, and error retain distinct green, amber, and red semantics and never rely on colour alone.
 - The app keeps the Android system sans family, Dynamic Type scaling, native phone bottom navigation, K Pad navigation rail, sheets, dialogs, and touch behavior.
 - Light and dark schemes stay in the same warm hue family; no dynamic system palette overrides the product identity.
+- Semantic soft containers intentionally adapt the web status hues to Material 3 roles so native text/container contrast remains reliable.
 
 ## Build and test
 

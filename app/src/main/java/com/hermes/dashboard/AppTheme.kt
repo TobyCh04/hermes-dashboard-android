@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // Canonical warm-light Coral tokens translated from the web design contract.
+// Semantic soft containers are deliberate Material 3 adaptations of the web status hues:
+// they preserve the same meaning while meeting native text/container contrast requirements.
 private val CoralPaper = Color(0xFFF6F2F0)
 private val CoralPaper2 = Color(0xFFEFEAE8)
 private val CoralPaper3 = Color(0xFFE6E0DD)
