@@ -20,6 +20,20 @@ val defaultEndpointOrigin = localProperties
 val escapedDefaultEndpointOrigin = defaultEndpointOrigin
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
+val googleServicesFile = rootProject.file("app/google-services.json")
+val hasGoogleServicesJson = googleServicesFile.isFile
+if (hasGoogleServicesJson) {
+    apply(plugin = "com.google.gms.google-services")
+}
+val firebaseProperties = mapOf(
+    "google_app_id" to localProperties.getProperty("hermes.firebase.app_id").orEmpty(),
+    "gcm_defaultSenderId" to localProperties.getProperty("hermes.firebase.sender_id").orEmpty(),
+    "google_api_key" to localProperties.getProperty("hermes.firebase.api_key").orEmpty(),
+    "project_id" to localProperties.getProperty("hermes.firebase.project_id").orEmpty(),
+)
+fun escapedResourceValue(value: String): String = value
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "com.hermes.dashboard"
@@ -37,6 +51,18 @@ android {
             "DEFAULT_ENDPOINT_ORIGIN",
             "\"$escapedDefaultEndpointOrigin\"",
         )
+        buildConfigField(
+            "Boolean",
+            "FIREBASE_CONFIGURED",
+            (hasGoogleServicesJson || firebaseProperties.values.all(String::isNotEmpty)).toString(),
+        )
+        if (!hasGoogleServicesJson) {
+            firebaseProperties
+                .filterValues(String::isNotEmpty)
+                .forEach { (name, value) ->
+                    resValue("string", name, escapedResourceValue(value))
+                }
+        }
     }
 
     buildTypes {

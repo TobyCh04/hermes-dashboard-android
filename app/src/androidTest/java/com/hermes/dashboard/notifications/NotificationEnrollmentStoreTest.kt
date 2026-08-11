@@ -27,6 +27,10 @@ class NotificationEnrollmentStoreTest {
     fun fcmTokenIsProtectedInPreferencesAndCanBeCleared() {
         val store = NotificationEnrollmentStore(context, ReversingProtector())
 
+        val installationId = store.readOrCreateDeviceId()
+        assertFalse(installationId.isBlank())
+        assertEquals(installationId, store.readOrCreateDeviceId())
+
         store.saveToken("fcm-token-private")
 
         val encoded = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -36,6 +40,7 @@ class NotificationEnrollmentStoreTest {
 
         store.clear()
         assertNull(store.readToken())
+        assertFalse(installationId == store.readOrCreateDeviceId())
     }
 
     private class ReversingProtector : SensitiveDataProtector {

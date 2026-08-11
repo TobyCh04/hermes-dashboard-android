@@ -2,6 +2,8 @@ package com.hermes.dashboard.notifications
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.hermes.dashboard.BuildConfig
+import com.hermes.dashboard.HermesDashboardApplication
 
 /**
  * Receives data-only Hermes events and turns them into safe, deep-linking local
@@ -10,15 +12,19 @@ import com.google.firebase.messaging.RemoteMessage
  */
 class HermesMessagingService : FirebaseMessagingService() {
     private val publisher by lazy { HermesNotificationPublisher(this) }
-    private val enrollmentStore by lazy { NotificationEnrollmentStore(this) }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        if (!BuildConfig.FIREBASE_CONFIGURED) return
         val event = HermesNotificationEventParser.parse(message.data) ?: return
         publisher.publish(event)
     }
 
     override fun onNewToken(token: String) {
+        if (!BuildConfig.FIREBASE_CONFIGURED) return
         // This is device enrollment state, not an application authentication token.
-        enrollmentStore.saveToken(token)
+        (application as? HermesDashboardApplication)
+            ?.notificationEnrollment
+            ?.onNewToken(token)
+            ?: NotificationEnrollmentStore(this).saveToken(token)
     }
 }

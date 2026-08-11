@@ -2,7 +2,7 @@
 
 Native Android access client for the Hermes Dashboard control plane.
 
-T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. T11.6 adds protected snapshot caching, connectivity state, and deep links; notification channels are scaffolded, but event publishers and runtime permission handling remain deferred until the coordinator event source is defined. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
+T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. T11.6 adds protected snapshot caching, connectivity state, deep links, data-only FCM event handling, runtime notification permission handling, and server-side device enrollment. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
 
 ## Repository boundary
 
@@ -76,7 +76,7 @@ Human mutations must render `409` stale/lifecycle conflicts and refetch current 
 - Projects, missions, tasks, and workers load independently. Successful snapshots stay visible with age and stale/error labels when a refresh fails; disposable protected Room snapshots provide the same fallback across process restarts.
 - Compact widths use bottom navigation and card/list layouts. Wider K Pad-class widths use a navigation rail while retaining the same mobile information architecture rather than rendering desktop tables.
 - Monitor repositories are GET-only. Supported human Workspace mutations use the frozen control-plane contract; Android still never calls worker registration, lease, verification-submission, or arbitrary service-control routes.
-- Notification channels are created for future coordinator events, but no background event publisher exists yet; the app does not claim approval, failure, clarification, or artifact-ready notifications are available.
+- Notification channels, data-only FCM parsing, local deduplication, safe event copy, same-app deep links, and Android 13+ permission handling are wired. The coordinator remains responsible for server-side FCM credentials, device registration, and delivery; the Android package never contains a service-account credential.
 
 ## Visual system
 
@@ -107,6 +107,38 @@ hermes.default.origin=https://<coordinator-host>.<tailnet-name>.ts.net
 The value is embedded in that local APK as the initial endpoint-field value.
 The endpoint remains editable in the app, and a previously saved endpoint
 takes precedence. `local.properties` is ignored by this repository.
+
+### Firebase project configuration
+
+Firebase is optional and disabled by default. The normal Android build does not
+need a Firebase project, does not request an FCM token, does not enroll a device,
+and does not request Android notification permission. Discord/WeChat remain the
+default attention channels, while the app refreshes coordinator state when it is
+opened. The Firebase Messaging dependency remains available to compile the
+optional messaging service in the same APK; runtime behavior is gated by
+`BuildConfig.FIREBASE_CONFIGURED`.
+
+Firebase project identity is intentionally local-only. The normal build path is
+to download the Android app's `google-services.json` from the Firebase console
+to `app/google-services.json`; that file is ignored and the Google Services
+Gradle plugin is applied only when it exists. Do not commit it.
+
+For a build that cannot use the JSON file, the same values may be supplied in
+ignored `local.properties`:
+
+```properties
+hermes.firebase.app_id=1:<project-number>:android:<app-id>
+hermes.firebase.project_id=<firebase-project-id>
+hermes.firebase.sender_id=<numeric-sender-id>
+hermes.firebase.api_key=<android-api-key>
+```
+
+All four values are required for the fallback resource path. The Android app
+uses Firebase only to obtain/rotate an FCM registration token; it does not use
+that token as API authentication. The backend's Firebase Admin service-account
+credential belongs on the coordinator host and is configured separately with
+`HERMES_FCM_ENABLED=true`, `HERMES_FCM_PROJECT_ID`, and either
+`HERMES_FCM_CREDENTIALS` or `GOOGLE_APPLICATION_CREDENTIALS`.
 
 The instrumented suite verifies launch navigation, Room persistence, phone Workspace navigation, monitor content/error rendering, lifecycle-aware polling activation, independent error rendering, and the adaptive K Pad navigation rail. Its optional live check receives the origin at runtime, so no personal Tailnet address enters source control:
 

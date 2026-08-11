@@ -4,6 +4,7 @@ build/
 **/build/
 .idea/
 local.properties
+app/google-services.json
 .android/
 .android-sdk/
 .tooling/

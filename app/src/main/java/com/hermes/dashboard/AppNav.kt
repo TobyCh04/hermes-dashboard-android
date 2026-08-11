@@ -30,7 +30,11 @@ private const val ENDPOINT_SETTINGS_ROUTE = "endpoint-settings"
 private const val DASHBOARD_ROUTE = DeepLinks.DASHBOARD_DESTINATION
 
 @Composable
-fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
+fun AppNav(
+    container: AppContainer,
+    deepLinkIntent: Intent? = null,
+    onDashboardOpened: () -> Unit = {},
+) {
     val navController = rememberNavController()
 
     LaunchedEffect(deepLinkIntent) {
@@ -52,6 +56,7 @@ fun AppNav(container: AppContainer, deepLinkIntent: Intent? = null) {
                 onEndpointChanged = settingsViewModel::onInputChanged,
                 onSaveAndTest = settingsViewModel::saveAndTest,
                 onOpenDashboard = {
+                    onDashboardOpened()
                     navController.navigate(DASHBOARD_ROUTE) {
                         popUpTo(ENDPOINT_SETTINGS_ROUTE) { inclusive = false }
                         launchSingleTop = true
