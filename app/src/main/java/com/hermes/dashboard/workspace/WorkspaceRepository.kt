@@ -25,6 +25,14 @@ interface WorkspaceRepository {
     suspend fun loadProjectOverview(missionId: String): ProjectOverview
 }
 
+class DegradedProjectsResponseException(
+    val reason: String,
+    val response: ProjectsResponse,
+) : IllegalStateException(
+    "Coordinator returned degraded project data: $reason. " +
+        "This app requires a compatible coordinator; check the backend version and retry.",
+)
+
 fun interface WorkspaceRepositoryFactory {
     fun create(origin: String): WorkspaceRepository
 }
@@ -45,7 +53,13 @@ class RetrofitWorkspaceRepository @OptIn(ExperimentalSerializationApi::class) co
         .build()
         .create(WorkspaceApi::class.java)
 
-    override suspend fun loadProjects(): ProjectsResponse = io { api.projects() }
+    override suspend fun loadProjects(): ProjectsResponse = io {
+        api.projects().also { response ->
+            response.degradedReason?.let { reason ->
+                throw DegradedProjectsResponseException(reason, response)
+            }
+        }
+    }
 
     override suspend fun loadMissions(): List<Mission> = io { api.missions().missions }
 

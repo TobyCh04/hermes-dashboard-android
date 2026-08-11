@@ -15,7 +15,12 @@ data class ProjectsResponse(
     val projects: List<ProjectSummary> = emptyList(),
     @SerialName("schema_version") val schemaVersion: Int? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
-)
+    val error: String? = null,
+) {
+    /** A 200 response with this field is reachable data in a degraded state. */
+    val degradedReason: String?
+        get() = error?.trim()?.takeIf(String::isNotEmpty)
+}
 
 @Serializable
 data class PlanPhase(

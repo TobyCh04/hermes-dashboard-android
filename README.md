@@ -2,7 +2,7 @@
 
 Native Android access client for the Hermes Dashboard control plane.
 
-T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. T11.6 adds protected snapshot caching, connectivity state, deep links, data-only FCM event handling, runtime notification permission handling, and server-side device enrollment. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
+T11.2 adds the first native shell: a Kotlin/Jetpack Compose app, Navigation Compose container, manual dependency container, Room-backed endpoint settings, and Retrofit/OkHttp connectivity check. T11.3 adds the first read-only Workspace flows, T11.4 adds guarded human task actions, and T11.5 adds compact Cron and Syncthing monitors. T11.6 adds protected snapshot caching, connectivity state, deep links, data-only FCM event handling, runtime notification permission handling, and server-side device enrollment. T11.8 reconciles the executable route/field matrix, degraded project responses, revision conflicts, idempotency replay, human artifact upload, and verification-gate failure fields. The app remains a client of the existing dashboard service and does not introduce an independent backend or state authority.
 
 ## Repository boundary
 
@@ -40,21 +40,52 @@ The authoritative server contract is:
 - executable tests: `../hermes-dashboard/tests/test_mobile_api_contract.py`;
 - route constants in this repository: `app/src/main/java/com/hermes/dashboard/network/ApiContract.kt`.
 
-Initial Workspace loading uses four independent existing reads: projects, missions, tasks, and workers. A selected plan, task detail, project overview, or artifact is loaded on demand. Cron and Syncthing each load independently. T11.1 therefore adds no `/api/mobile/*` aggregate and no second projection store.
+Initial Workspace loading uses four independent existing reads: projects, missions, tasks, and workers. A selected plan, task detail, project overview, or artifact is loaded on demand. Cron and Syncthing each load independently. T11.8 therefore adds no `/api/mobile/*` aggregate and no second projection store.
 
 Existing route families:
 
 - `/api/projects` and `/api/projects/{project_id}/plan`;
 - `/api/control-plane/missions`;
-- `/api/control-plane/tasks`, task detail, activity, project overview, and dependency actions (`PATCH`/`PUT .../dependencies`);
+- `/api/control-plane/tasks`, task detail, activity, project overview, task creation/deletion, and dependency actions (`PATCH`/`PUT .../dependencies`);
 - `/api/control-plane/workers`;
-- task artifact download, evidence projection, human clarification answer, retry, pause, and decision routes;
-- `/api/cron`;
+- task artifact download, evidence projection, human clarification answer, retry, pause, decision, and multipart human-upload routes;
+- `/api/cron` plus the current `POST /api/cron/{job_id}/pause`, `POST /api/cron/{job_id}/resume`, `POST /api/cron/{job_id}/trigger`, and `DELETE /api/cron/{job_id}` mutations;
 - `/api/syncthing`.
 
 Worker registration/heartbeat/claim/lease, artifact submission, verification submission, worker clarification request, completion, and failure routes are not Android user operations. Android can read their resulting state and evidence but must not acquire worker credentials or lease tokens.
 
-Human mutations must render `409` stale/lifecycle conflicts and refetch current state. Clarification answer, retry, and decision requests use a stable idempotency key; only the exact same request may be replayed with that key. Project-plan writes use the latest `_source_sha256` and must not overwrite a `409` source conflict.
+Human mutations must render `409` stale/lifecycle conflicts and refetch current state. A task detail's opaque `revision` is sent back as `expected_revision` on pause, dependency, clarification-answer, retry, decision, delete, and human-artifact-upload writes. Project-plan writes use the latest `_source_sha256` and must not overwrite a `409` source conflict. Task creation, plan writes, task writes, and human uploads replay only the exact same payload with the same idempotency key; a changed payload returns structured `idempotency_key_reused`. Cron has no idempotency receipt or revision precondition, so Android disables duplicate in-flight requests and refreshes after success, conflict, or timeout.
+
+### T11.8 route and field matrix
+
+The backend prose and executable contract in the sibling repository are the
+authority; these are the Retrofit paths and DTO fields the Android client
+must match:
+
+| Operation | HTTP route | Request precondition/receipt | Android response or conflict fields |
+|---|---|---|---|
+| Projects read | `GET /api/projects` | none | `projects`, optional `schema_version`, `updated_at`; nonblank top-level `error` is degraded data, never a healthy empty list |
+| Plan read/write | `GET`/`PUT /api/projects/{project_id}/plan` | `_source_sha256`, `_idempotency_key` on write | `project`, `markdown`, `relative_path`, `sync`; stale `409` has `stale_project_revision`, `expected_sha256`, `current_sha256`, `current_project` |
+| Task create | `POST /api/control-plane/tasks` | `idempotency_key` | task with `revision`; exact replay has `idempotent_replay: true`; changed payload is `idempotency_key_reused` |
+| Task pause/dependencies | `PATCH /api/control-plane/tasks/{task_id}/pause`, `PATCH` or `PUT /api/control-plane/tasks/{task_id}/dependencies` | `expected_revision`, `idempotency_key` | current task; stale `409` has `stale_task_revision`, expected/current revisions, `current_task` |
+| Clarification/retry/decision | `POST /api/control-plane/tasks/{task_id}/clarification/answer`, `/retry`, `/decision` | `expected_revision`, `idempotency_key` | current task; decision remains blocked by server verification gates |
+| Task delete | `DELETE /api/control-plane/tasks/{task_id}` | `expected_revision`, `idempotency_key` when using the Android response form | `{deleted, task, idempotent_replay}` or lifecycle conflict |
+| Human evidence | multipart `POST /api/control-plane/tasks/{task_id}/artifacts/human-upload` | `kind`, lowercase `sha256`, `expected_revision`, `idempotency_key`, `metadata`, safe `file` | `{artifact, task, idempotent_replay}`; upload changes `task.revision` but never approves |
+| Cron mutations | `POST /api/cron/{job_id}/pause`, `/resume`, `/trigger`; `DELETE /api/cron/{job_id}` | no revision or replay receipt | helper result; refresh `/api/cron` after every result, `409`, or uncertain timeout |
+
+Task `verification_summary` uses the exact fields `passed`, `required`,
+`missing`, `failing`, `pending`, and `results`. `failing` is a list of names,
+not `failed`; Android keeps a non-empty list and renders it in conflicts. A
+verification-gate `409` has `detail.code="verification_gate_failed"` plus the
+same summary fields. FastAPI `detail` can be a string, object, or validation
+array; the mutation parser extracts `message`, `detail`, `error`, or `msg`
+without rejecting unknown fields.
+
+`GET /api/projects` is special: a `200` body such as
+`{"projects": [], "error": "Status file schema is unsupported"}` means the
+coordinator is reachable but its project data is degraded or incompatible.
+`RetrofitWorkspaceRepository` raises a compatibility-readable degraded-data
+error, so Workspace does not silently show an empty project grid.
 
 ## Native shell scope
 

@@ -58,11 +58,24 @@ class MutationConflictException(
     val expectedSha256: String? = null,
     val currentSha256: String? = null,
     val currentProject: ProjectSummary? = null,
+    val expectedRevision: String? = null,
+    val verificationSummary: VerificationSummary? = null,
+    val operation: String? = null,
 ) : IllegalStateException(message) {
     val displayMessage: String
         get() = buildString {
             append(message)
             currentTask?.let { append(" Current state: ${it.status}.") }
+            verificationSummary?.let { summary ->
+                val blockedGates = listOf(
+                    summary.missing,
+                    summary.failing,
+                    summary.pending,
+                ).flatten().distinct()
+                if (blockedGates.isNotEmpty()) {
+                    append(" Verification gates: ${blockedGates.joinToString()}.")
+                }
+            }
             append(" Review the server state before submitting a new action.")
         }
 }
@@ -198,13 +211,25 @@ class TaskMutationRepository @OptIn(ExperimentalSerializationApi::class) constru
                 runCatching { json.decodeFromJsonElement<ProjectSummary>(element) }.getOrNull()
             }
             return MutationConflictException(
-                code = detailObject.string("code") ?: "server_conflict",
+                code = detailObject.string("code")
+                    ?: if (setOf("required", "missing", "failing", "pending", "results").any(detailObject::containsKey)) {
+                        "verification_gate_failed"
+                    } else {
+                        "server_conflict"
+                    },
                 message = message,
-                currentRevision = detailObject.string("current_revision"),
+                currentRevision = detailObject.string("current_revision") ?: currentTask?.revision,
                 currentTask = currentTask,
                 expectedSha256 = detailObject.string("expected_sha256"),
                 currentSha256 = detailObject.string("current_sha256"),
                 currentProject = currentProject,
+                expectedRevision = detailObject.string("expected_revision"),
+                verificationSummary = detailObject.takeIf {
+                    setOf("required", "missing", "failing", "pending", "results").any(it::containsKey)
+                }?.let { element ->
+                    runCatching { json.decodeFromJsonElement<VerificationSummary>(element) }.getOrNull()
+                },
+                operation = detailObject.string("operation"),
             )
         }
         return MutationHttpException(error.code(), message)
@@ -217,6 +242,7 @@ class TaskMutationRepository @OptIn(ExperimentalSerializationApi::class) constru
         is JsonObject -> string("message")
             ?: string("detail")
             ?: string("error")
+            ?: string("msg")
             ?: toString().takeIf { it != "{}" }
         is JsonArray -> mapNotNull { item ->
             item.detailMessage() ?: item.toString().takeIf { it != "{}" }
@@ -286,7 +312,7 @@ private interface TaskMutationApi {
         @Body request: TaskDecisionRequest,
     ): WorkspaceTask
 
-    @HTTP(method = "DELETE", path = ApiContract.ControlPlane.TASK_DETAIL, hasBody = true)
+    @HTTP(method = "DELETE", path = ApiContract.ControlPlane.TASK_DELETE, hasBody = true)
     suspend fun deleteTask(
         @Path("task_id") taskId: String,
         @Body request: TaskDeleteRequest,

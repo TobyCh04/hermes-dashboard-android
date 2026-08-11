@@ -33,6 +33,7 @@ class WorkspaceRepositoryTest {
             assertEquals("mis_1", projects.projects.single().missionId)
             assertEquals("Workspace reads", missions.single().title)
             assertEquals("review", tasks.single().status)
+            assertEquals(listOf("frontend_build"), tasks.single().verificationSummary.failing)
             assertEquals("Coordinator", workers.single().name)
             assertEquals("/api/projects", server.takeRequest().path)
             assertEquals("/api/control-plane/missions", server.takeRequest().path)
@@ -59,6 +60,41 @@ class WorkspaceRepositoryTest {
             assertEquals("Stanford d.school life design", project.details["method"]?.jsonPrimitive?.content)
             assertTrue(project.details.containsKey("principles"))
             assertTrue(project.details.toPlanDetails().isEmpty())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun http200ProjectsErrorIsDegradedWithAnActionableCompatibilityMessage() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            jsonResponse(
+                """{
+                  "projects": [],
+                  "error": "Status file schema is unsupported by this coordinator",
+                  "future_field": "ignored without losing error"
+                }""".trimIndent(),
+            ),
+        )
+        server.start()
+
+        try {
+            val repository = RetrofitWorkspaceRepository(origin(server))
+
+            var failure: DegradedProjectsResponseException? = null
+            try {
+                repository.loadProjects()
+            } catch (error: DegradedProjectsResponseException) {
+                failure = error
+            }
+
+            val actualFailure = failure ?: error("Expected degraded project data to fail the read")
+            assertEquals("Status file schema is unsupported by this coordinator", actualFailure.reason)
+            assertEquals(actualFailure.reason, actualFailure.response.error)
+            assertTrue(actualFailure.response.projects.isEmpty())
+            assertTrue(actualFailure.message.orEmpty().contains("compatible coordinator"))
+            assertTrue(actualFailure.message.orEmpty().contains("backend version"))
         } finally {
             server.shutdown()
         }
@@ -212,7 +248,7 @@ class WorkspaceRepositoryTest {
               "retry_eligible":false,
               "paused":false,
               "artifacts":[],
-              "verification_summary":{"passed":false,"required":["frontend_build"],"missing":["frontend_build"],"failing":[],"pending":[],"results":[]},
+              "verification_summary":{"passed":false,"required":["frontend_build"],"missing":[],"failing":["frontend_build"],"pending":[],"results":[]},
               "lease":null,
               "created_at":"2026-08-04T10:00:00Z",
               "updated_at":"2026-08-04T11:00:00Z",

@@ -1,7 +1,7 @@
 package com.hermes.dashboard.network
 
 /**
- * Route names frozen by dashboard task T11.1.
+ * Route names and field-level preconditions frozen by dashboard task T11.8.
  *
  * The Android client supplies a user-configured Tailnet origin at runtime. This
  * file deliberately contains no hostname, IP address, credential, filesystem
@@ -13,7 +13,7 @@ package com.hermes.dashboard.network
  * second API implementation.
  */
 object ApiContract {
-    const val CONTRACT_REVISION = "t11.1"
+    const val CONTRACT_REVISION = "t11.8"
 
     object Projects {
         const val LIST = "/api/projects"
@@ -26,6 +26,7 @@ object ApiContract {
         const val MISSIONS = "$ROOT/missions"
         const val TASKS = "$ROOT/tasks"
         const val TASK_DETAIL = "$ROOT/tasks/{task_id}"
+        const val TASK_DELETE = TASK_DETAIL
         const val ACTIVITY = "$ROOT/activity"
         const val PROJECT_OVERVIEW = "$ROOT/projects/{mission_id}/overview"
         const val WORKERS = "$ROOT/workers"

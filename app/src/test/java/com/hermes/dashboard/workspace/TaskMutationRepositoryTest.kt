@@ -151,8 +151,10 @@ class TaskMutationRepositoryTest {
 
         val actualConflict = conflict ?: error("Expected a stale revision conflict")
         assertEquals("stale_task_revision", actualConflict.code)
+        assertEquals(REVISION_A, actualConflict.expectedRevision)
         assertEquals(REVISION_B, actualConflict.currentRevision)
         assertEquals("review", actualConflict.currentTask?.status)
+        assertEquals(listOf("py_compile"), actualConflict.currentTask?.verificationSummary?.failing)
         assertTrue(actualConflict.displayMessage.contains("review"))
         assertEquals(1, server.requestCount)
     }
@@ -204,6 +206,84 @@ class TaskMutationRepositoryTest {
     }
 
     @Test
+    fun verificationGateConflictPreservesNamedFailuresAndPendingChecks() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(409)
+                .setBody(
+                    """{
+                      "detail": {
+                        "code": "verification_gate_failed",
+                        "message": "Required verification gates have not passed",
+                        "passed": false,
+                        "required": ["frontend_build", "android_unit"],
+                        "missing": [],
+                        "failing": ["frontend_build"],
+                        "pending": ["android_unit"],
+                        "results": []
+                      }
+                    }""".trimIndent(),
+                ),
+        )
+
+        var conflict: MutationConflictException? = null
+        try {
+            repository.decideTask(
+                "task-1",
+                TaskDecisionRequest(
+                    action = "approve",
+                    expectedRevision = REVISION_A,
+                    idempotencyKey = "android-gate-approval-1",
+                ),
+            )
+        } catch (error: MutationConflictException) {
+            conflict = error
+        }
+
+        val actualConflict = conflict ?: error("Expected a verification gate conflict")
+        assertEquals("verification_gate_failed", actualConflict.code)
+        assertEquals(listOf("frontend_build"), actualConflict.verificationSummary?.failing)
+        assertEquals(listOf("android_unit"), actualConflict.verificationSummary?.pending)
+        assertTrue(actualConflict.displayMessage.contains("frontend_build"))
+    }
+
+    @Test
+    fun idempotencyKeyReuseConflictPreservesTheOperationName() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(409)
+                .setBody(
+                    """{
+                      "detail": {
+                        "code": "idempotency_key_reused",
+                        "message": "Idempotency key was already used with a different payload",
+                        "operation": "task:create"
+                      }
+                    }""".trimIndent(),
+                ),
+        )
+
+        var conflict: MutationConflictException? = null
+        try {
+            repository.createTask(
+                TaskCreateRequest(
+                    title = "Idempotency conflict",
+                    description = "Detect a changed payload",
+                    repository = "C:/repo",
+                    machine = "mini",
+                    idempotencyKey = "android-create-reused-1",
+                ),
+            )
+        } catch (error: MutationConflictException) {
+            conflict = error
+        }
+
+        val actualConflict = conflict ?: error("Expected an idempotency conflict")
+        assertEquals("idempotency_key_reused", actualConflict.code)
+        assertEquals("task:create", actualConflict.operation)
+    }
+
+    @Test
     fun dependencyReplacementUsesPatchAndSendsTheExactRevisionPayload() = runTest {
         server.enqueue(MockResponse().setBody(taskJson()))
         repository.updateDependencies(
@@ -222,6 +302,33 @@ class TaskMutationRepositoryTest {
             setOf("dependencies", "expected_revision", "idempotency_key"),
             Json.parseToJsonElement(request.body.readUtf8()).jsonObject.keys,
         )
+    }
+
+    @Test
+    fun stringErrorDetailRemainsAReadableMutationHttpException() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(409)
+                .setBody("""{"detail":"Task is already done"}"""),
+        )
+
+        var failure: MutationHttpException? = null
+        try {
+            repository.pauseTask(
+                "task-1",
+                TaskPauseRequest(
+                    paused = true,
+                    expectedRevision = REVISION_A,
+                    idempotencyKey = "android-string-detail-1",
+                ),
+            )
+        } catch (error: MutationHttpException) {
+            failure = error
+        }
+
+        val actualFailure = failure ?: error("Expected a string-detail mutation failure")
+        assertEquals(409, actualFailure.statusCode)
+        assertEquals("Task is already done", actualFailure.message)
     }
 
     @Test
@@ -251,7 +358,7 @@ class TaskMutationRepositoryTest {
 
         val actualFailure = failure ?: error("Expected a structured validation failure")
         assertEquals(422, actualFailure.statusCode)
-        assertTrue(actualFailure.message.contains("Field required"))
+        assertEquals("Field required", actualFailure.message)
     }
 
     private fun taskJson(
@@ -270,8 +377,8 @@ class TaskMutationRepositoryTest {
       "verification_summary": {
         "required": ["py_compile"],
         "latest": {},
-        "missing": ["py_compile"],
-        "failed": [],
+        "missing": [],
+        "failing": ["py_compile"],
         "pending": [],
         "passed": false
       }
